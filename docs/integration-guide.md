@@ -2,7 +2,7 @@
 
 ## Stable core
 
-Treat `agent_harness/`, `core/`, and `scripts/graphctl.py` as the portable
+Treat `graph_harness/`, `core/`, and `scripts/graphctl.py` as the portable
 contract. Do not add organization paths, credentials, databases, APIs, or
 platform-specific feature names there. Extend behavior through documented
 evidence kinds and adapter wrappers instead of editing state fields directly.

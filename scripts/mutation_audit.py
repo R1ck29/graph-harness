@@ -83,7 +83,7 @@ GUARDS: tuple[Guard, ...] = (
         # pin them are still the ones written against those two readers,
         # which is the point: a shared primitive has to keep both contracts.
         name="bounded open: refuse a symlink",
-        relative="agent_harness/paths.py",
+        relative="graph_harness/paths.py",
         old="    if stat.S_ISLNK(initial.st_mode):\n        raise FileRefusal(REFUSAL_SYMLINK, path)",
         new="    if False:\n        raise FileRefusal(REFUSAL_SYMLINK, path)",
         # Pinned on the refusal happening before the open rather than on a
@@ -96,7 +96,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="bounded open: clear O_NONBLOCK only where it was set",
-        relative="agent_harness/paths.py",
+        relative="graph_harness/paths.py",
         old="        if non_blocking:\n            os.set_blocking(descriptor, True)",
         new='        if hasattr(os, "set_blocking"):\n            os.set_blocking(descriptor, True)',
         pinned_by="test_a_platform_without_o_nonblock_still_reads_its_months",
@@ -104,7 +104,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="report loader: symlink refusal",
-        relative="agent_harness/effectiveness.py",
+        relative="graph_harness/effectiveness.py",
         old="        if is_link_like(Path(path)):\n            return None, REFUSAL_SYMLINK",
         new="        if False:\n            return None, REFUSAL_SYMLINK",
         pinned_by="test_a_symlinked_graph_says_symlink_rather_than_outside",
@@ -112,7 +112,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="report loader: ValueError arm (embedded NUL)",
-        relative="agent_harness/effectiveness.py",
+        relative="graph_harness/effectiveness.py",
         old="    except (OSError, ValueError):",
         new="    except OSError:",
         pinned_by="test_a_path_with_an_embedded_nul_is_refused_not_raised",
@@ -120,7 +120,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="report loader: OSError arm (deleted cwd)",
-        relative="agent_harness/effectiveness.py",
+        relative="graph_harness/effectiveness.py",
         old="    except OSError:\n        # Reached when the failure is in resolving",
         new="    except _NeverRaised:\n        # Reached when the failure is in resolving",
         pinned_by="test_a_deleted_working_directory_is_refused_not_raised",
@@ -129,7 +129,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="bounded open: refuse anything that is not a regular file",
-        relative="agent_harness/paths.py",
+        relative="graph_harness/paths.py",
         old="    if not stat.S_ISREG(initial.st_mode):\n        raise FileRefusal(REFUSAL_NOT_A_REGULAR_FILE, path)",
         new="    if False:\n        raise FileRefusal(REFUSAL_NOT_A_REGULAR_FILE, path)",
         # The `fstat` after the open refuses a FIFO as well, and reaching it
@@ -141,7 +141,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="bounded open: refuse a file over the caller's bound",
-        relative="agent_harness/paths.py",
+        relative="graph_harness/paths.py",
         old="        if opened.st_size > max_bytes:",
         new="        if False:",
         pinned_by="test_a_graph_above_the_storage_bound_is_refused_not_read",
@@ -149,7 +149,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="report loader: UnicodeDecodeError arm",
-        relative="agent_harness/effectiveness.py",
+        relative="graph_harness/effectiveness.py",
         old="    except UnicodeDecodeError:",
         new="    except _NeverRaised:",
         pinned_by="test_a_graph_of_undecodable_bytes_is_refused_not_raised",
@@ -158,7 +158,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="report loader: not-a-dict check",
-        relative="agent_harness/effectiveness.py",
+        relative="graph_harness/effectiveness.py",
         old="    if not isinstance(loaded, dict):",
         new="    if False:",
         pinned_by="test_a_graph_that_is_valid_json_but_not_an_object_is_refused",
@@ -183,17 +183,9 @@ GUARDS: tuple[Guard, ...] = (
     Guard(
         name="test workspace sweep: not in a pool worker",
         relative="tests/__init__.py",
-        old="    if multiprocessing.parent_process() is not None:\n        return",
+        old='    if multiprocessing.current_process().name != "MainProcess":\n        return',
         new="    if False:\n        return",
         pinned_by="test_a_pool_worker_does_not_sweep_the_workspaces_its_parent_is_using",
-        focus=("tests.test_suite_hygiene_contract",),
-    ),
-    Guard(
-        name="test workspace sweep: clear on import",
-        relative="tests/__init__.py",
-        old="_clear_workspace_root()\natexit.register(_clear_workspace_root)",
-        new="atexit.register(_clear_workspace_root)",
-        pinned_by="test_a_killed_run_is_cleaned_up_by_the_next_one",
         focus=("tests.test_suite_hygiene_contract",),
     ),
     Guard(
@@ -236,7 +228,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="next action: a settled dependency is not pending",
-        relative="agent_harness/graph.py",
+        relative="graph_harness/graph.py",
         old='                if self.node(dependency)["status"] not in SETTLED',
         new='                if self.node(dependency)["status"] != "verified"',
         pinned_by="test_a_blocked_node_waits_only_for_dependencies_that_can_still_move",
@@ -244,7 +236,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="repo read: the prefilter is what avoids the parse",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="                if marker not in line:\n                    continue",
         new="                if False:\n                    continue",
         pinned_by="test_a_record_from_another_repository_is_never_parsed",
@@ -255,7 +247,7 @@ GUARDS: tuple[Guard, ...] = (
         # is a change in what is reported rather than in what it costs. The
         # test that objects is the one that was already there.
         name="repo read: the call site still filters by repository",
-        relative="agent_harness/session_hooks.py",
+        relative="graph_harness/session_hooks.py",
         old="    history = list(journal.read_repo(repo))",
         new="    history = list(journal.read())",
         pinned_by="test_a_session_in_another_repository_is_not_reported",
@@ -263,7 +255,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="repo read: the parsed field decides, not the substring",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old='                    and entry.get("repo") == repo\n                ):',
         new="                ):",
         pinned_by="test_a_repository_named_only_inside_another_field_is_not_returned",
@@ -271,7 +263,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="repo read: build the marker with the encoder that wrote the line",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="    marker = '\"repo\":' + json.dumps(repo)",
         new="    marker = '\"repo\":\"' + repo + '\"'",
         pinned_by="test_a_path_needing_json_escaping_still_matches_its_own_records",
@@ -279,7 +271,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="codex timestamps: rendered into the hooks' own form",
-        relative="agent_harness/codex_sessions.py",
+        relative="graph_harness/codex_sessions.py",
         old="        return utc_from_epoch(number)",
         new="        return number  # type: ignore[return-value]",
         pinned_by="test_a_codex_timestamp_sorts_against_a_hook_timestamp",
@@ -287,7 +279,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="codex timestamps: millisecond columns are told apart",
-        relative="agent_harness/codex_sessions.py",
+        relative="graph_harness/codex_sessions.py",
         old="    if number > 100_000_000_000:\n        number //= 1000",
         new="    if False:\n        number //= 1000",
         pinned_by="test_a_millisecond_column_names_the_same_instant_as_a_second_one",
@@ -295,7 +287,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="codex timestamps: every arm of the converter's handler",
-        relative="agent_harness/codex_sessions.py",
+        relative="graph_harness/codex_sessions.py",
         # Narrowed to one arm rather than emptied. Each arm is reached by a
         # different magnitude after the millisecond division — 1e18 raises
         # ValueError, 1e21 OSError, 1e24 OverflowError — so a test that only
@@ -308,7 +300,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="journal write: the repository is never shed",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old='SHEDDABLE_FIELDS = ("snapshot", "reason", "source", "actor", "command")',
         new='SHEDDABLE_FIELDS = ("snapshot", "reason", "source", "actor", "command", "repo")',
         pinned_by="test_a_record_that_cannot_name_its_repository_is_not_written",
@@ -316,7 +308,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="bounded open: the fstat after the open refuses a FIFO too",
-        relative="agent_harness/paths.py",
+        relative="graph_harness/paths.py",
         old="        if not stat.S_ISREG(opened.st_mode):\n            raise FileRefusal(REFUSAL_NOT_A_REGULAR_FILE, path)",
         new="        if False:\n            raise FileRefusal(REFUSAL_NOT_A_REGULAR_FILE, path)",
         # Pinned on the window this check exists for, not on a FIFO being
@@ -328,7 +320,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="bounded open: the descriptor is the file that was asked for",
-        relative="agent_harness/paths.py",
+        relative="graph_harness/paths.py",
         old="        if (opened.st_dev, opened.st_ino) != (initial.st_dev, initial.st_ino):",
         new="        if False:",
         pinned_by="test_a_file_swapped_for_another_between_the_checks_is_refused",
@@ -336,7 +328,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="graph store: reads through the bounded opener",
-        relative="agent_harness/storage.py",
+        relative="graph_harness/storage.py",
         old="            descriptor = open_bounded_regular_file(self.path, MAX_GRAPH_BYTES)",
         # Opened non-blocking rather than plainly. A plain `os.open` on the
         # FIFO the pinning test creates blocks for ever, so the mutant hung
@@ -348,7 +340,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="contested: only an observed window may contest",
-        relative="agent_harness/conformance.py",
+        relative="graph_harness/conformance.py",
         old='        if bounds == BOUNDS_OBSERVED:\n            by_repo.setdefault(verdict["repo"], []).append(verdict)',
         new='        if True:\n            by_repo.setdefault(verdict["repo"], []).append(verdict)',
         pinned_by="test_a_codex_row_lifetime_does_not_contest_an_observed_session",
@@ -356,7 +348,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="contested: an observed window still contests another",
-        relative="agent_harness/conformance.py",
+        relative="graph_harness/conformance.py",
         old="        if bounds == BOUNDS_OBSERVED:",
         new="        if bounds == BOUNDS_THREAD_LIFETIME:",
         pinned_by="test_two_observed_sessions_still_contest_each_other",
@@ -364,7 +356,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="codex timestamps: an infinite column costs one session only",
-        relative="agent_harness/codex_sessions.py",
+        relative="graph_harness/codex_sessions.py",
         old="    except (TypeError, ValueError, OverflowError):",
         new="    except (TypeError, ValueError):",
         pinned_by="test_an_infinite_column_costs_one_session_and_not_every_session",
@@ -372,7 +364,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="contested: a verdict must say what its window is",
-        relative="agent_harness/conformance.py",
+        relative="graph_harness/conformance.py",
         old="        if bounds not in BOUNDS:",
         new="        if False:",
         pinned_by="test_a_verdict_that_says_nothing_about_its_window_is_refused",
@@ -380,7 +372,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="contested: the runner-up keeps a session off itself",
-        relative="agent_harness/conformance.py",
+        relative="graph_harness/conformance.py",
         old="        chosen = runner_up if best[1] == index else best",
         new="        chosen = best",
         pinned_by="test_the_narrowed_search_agrees_with_comparing_every_pair",
@@ -388,7 +380,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="contested: a missing bound keeps a session out of the ordering",
-        relative="agent_harness/conformance.py",
+        relative="graph_harness/conformance.py",
         old="        (verdict for verdict in group if _bounded(verdict)),",
         new="        (verdict for verdict in group),",
         pinned_by="test_the_narrowed_search_agrees_with_comparing_every_pair",
@@ -396,7 +388,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: the runtime config goes through the bounded opener",
-        relative="agent_harness/cli.py",
+        relative="graph_harness/cli.py",
         old="        descriptor = open_bounded_regular_file(config, MAX_RUNTIME_CONFIG_BYTES)",
         # Non-blocking, so the mutant fails instead of hanging the suite for
         # the audit's full timeout — the mistake made once already on the
@@ -416,7 +408,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: a month refused before it opens is still named",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="            skipped.append((path.name, SKIP_NOT_A_PLAIN_FILE))",
         new="            pass",
         pinned_by="test_a_month_refused_before_it_is_opened_is_reported",
@@ -424,7 +416,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: a month that cannot be opened is named",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="            skipped.append((path.name, SKIP_CANNOT_BE_OPENED))",
         new="            pass",
         pinned_by="test_a_month_that_passes_its_name_and_cannot_be_opened_is_reported",
@@ -432,7 +424,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: a readable month is not named as skipped",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="        handle = open_month(path)\n        if handle is None:",
         new="        handle = open_month(path)\n        if True:",
         pinned_by="test_a_readable_month_is_not_reported_as_unreadable",
@@ -440,7 +432,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: an unlistable journal directory is reported",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old='    except (OSError, ValueError):\n        return [("", SKIP_DIRECTORY_UNUSABLE)]',
         new="    except (OSError, ValueError):\n        return []",
         pinned_by="test_a_journal_directory_that_cannot_be_listed_is_reported",
@@ -448,7 +440,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: a journal never written is not called broken",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="    except FileNotFoundError:",
         new="    except _NeverRaised:",
         # Asked of the function directly. The doctor-level fixture runs
@@ -461,7 +453,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: a failed stat is not called the wrong kind of file",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="            skipped.append((path.name, SKIP_CANNOT_BE_STATED))",
         new="            skipped.append((path.name, SKIP_NOT_A_PLAIN_FILE))",
         pinned_by="test_a_month_whose_stat_fails_is_not_called_the_wrong_kind_of_file",
@@ -469,7 +461,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="doctor: the listing is asked for rather than globbed",
-        relative="agent_harness/journal.py",
+        relative="graph_harness/journal.py",
         old="        with os.scandir(directory) as entries:\n            candidates = sorted(Path(entry.path) for entry in entries)",
         new='        candidates = sorted(directory.glob("*.jsonl"))',
         pinned_by="test_a_journal_directory_that_cannot_be_listed_is_reported",
@@ -477,7 +469,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="lock: retry on Windows access-denied",
-        relative="agent_harness/storage.py",
+        relative="graph_harness/storage.py",
         old="            except (FileExistsError, PermissionError) as exc:",
         new="            except FileExistsError as exc:",
         pinned_by="test_an_unwritable_lock_directory_times_out_rather_than_raising_oserror",
@@ -485,7 +477,7 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         name="snapshot: decode git output as UTF-8",
-        relative="agent_harness/worktree.py",
+        relative="graph_harness/worktree.py",
         old='            encoding="utf-8",\n            errors="replace",',
         new="",
         pinned_by="test_the_snapshot_is_the_same_whatever_the_locale_says",

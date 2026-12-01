@@ -17,7 +17,9 @@ importing the module deleted the repository — source, history and virtualenv
 
 from __future__ import annotations
 
+import multiprocessing
 import os
+import shutil
 import subprocess
 import tempfile
 import sys
@@ -51,7 +53,7 @@ def _import_package(index: int) -> str:
 
     import tests  # noqa: F401
 
-    return "ok"
+    return str(tests.workspace_root())
 
 
 def _run(body: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -66,6 +68,33 @@ def _run(body: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]
 
 
 class SuiteHygieneTests(unittest.TestCase):
+    def test_spawn_preserves_workspace_when_the_suite_is_the_main_module(self) -> None:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "tests.test_suite_hygiene_contract",
+                "SuiteHygieneTests.test_a_pool_worker_does_not_sweep_the_workspaces_its_parent_is_using",
+                "-v",
+            ],
+            cwd=REPOSITORY,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
+    def test_independent_process_import_and_exit_preserve_this_runs_workspace(
+        self,
+    ) -> None:
+        held = workspace_root() / "independent-run-sentinel"
+        held.write_text("owned by parent", encoding="utf-8")
+        done = _run("print(tests.workspace_root())")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertNotEqual(workspace_root(), Path(done.stdout.strip()))
+        self.assertTrue(held.exists(), "another run deleted our workspace")
+
     def test_workspaces_live_under_one_named_directory_inside_the_repository(
         self,
     ) -> None:
@@ -74,15 +103,15 @@ class SuiteHygieneTests(unittest.TestCase):
         root = workspace_root()
 
         self.assertTrue(root.is_dir())
-        self.assertEqual(REPOSITORY, root.parent)
-        self.assertEqual(WORKSPACE_ROOT, root)
+        self.assertEqual(REPOSITORY, root.parent.parent)
+        self.assertEqual(WORKSPACE_ROOT, root.parent)
 
     def test_the_named_directory_is_ignored_by_git(self) -> None:
         ignored = (REPOSITORY / ".gitignore").read_text(encoding="utf-8")
 
         self.assertIn(f"/{WORKSPACE_ROOT.name}/", ignored)
 
-    def test_a_killed_run_is_cleaned_up_by_the_next_one(self) -> None:
+    def test_a_killed_run_is_preserved_for_explicit_idle_cleanup(self) -> None:
         # The case the old code could not handle. `os._exit` skips `atexit`,
         # so this leaves a workspace behind exactly as a kill would.
         left = _run(
@@ -102,19 +131,18 @@ class SuiteHygieneTests(unittest.TestCase):
         self.assertTrue(stranded.name, "the child printed no path")
         self.assertTrue(stranded.is_dir(), "the kill did not leave a workspace")
 
-        # Asked *inside* the next process, immediately after import. Asking
-        # from here after it exits proves nothing: its own `atexit` would
-        # have cleared the root on the way out, so the assertion passed
-        # whether or not the import-time sweep existed at all.
+        # Another process cannot safely establish that this workspace is
+        # abandoned. It must preserve it on import and on normal exit.
         after = _run(f"print(Path({str(stranded)!r}).exists())")
 
         self.assertEqual(0, after.returncode, after.stderr)
         self.assertEqual(
-            "False",
+            "True",
             after.stdout.strip(),
-            "the import-time sweep did not clear a killed run's workspace",
+            "another run swept a workspace it does not own",
         )
-        self.assertFalse(stranded.exists(), "a killed run's workspace survived")
+        self.assertTrue(stranded.exists())
+        shutil.rmtree(stranded.parent)
 
     def test_the_sweep_refuses_to_delete_the_repository(self) -> None:
         # The exact mutation that destroyed this repository, replayed against
@@ -166,9 +194,11 @@ class SuiteHygieneTests(unittest.TestCase):
             (root / f"pool-{name}").mkdir(exist_ok=True)
             (root / f"pool-{name}" / "held").write_text("x", encoding="utf-8")
         for attempt in range(2):
-            with ProcessPoolExecutor(max_workers=8) as pool:
+            with ProcessPoolExecutor(
+                max_workers=8, mp_context=multiprocessing.get_context("spawn")
+            ) as pool:
                 self.assertEqual(
-                    ["ok"] * 8,
+                    [str(root)] * 8,
                     list(pool.map(_import_package, range(8))),
                     f"a pool worker failed to import on attempt {attempt}",
                 )

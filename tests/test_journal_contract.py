@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import cast
 from unittest import mock
 
-from agent_harness import journal, paths, worktree
-from agent_harness.errors import HarnessError
-from agent_harness.paths import repository_key, user_data_path
+from graph_harness import journal, paths, worktree
+from graph_harness.errors import HarnessError
+from graph_harness.paths import repository_key, user_data_path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -295,12 +295,12 @@ class JournalWriterTests(unittest.TestCase):
     def test_write_failure_returns_false_instead_of_raising(self) -> None:
         entry = journal.record("turn_end", client="claude", session_id="s1")
 
-        with mock.patch("agent_harness.journal.os.open", side_effect=OSError("full")):
+        with mock.patch("graph_harness.journal.os.open", side_effect=OSError("full")):
             self.assertFalse(journal.append(entry, self.home))
 
     def test_unreadable_journal_directory_yields_no_records(self) -> None:
         with mock.patch(
-            "agent_harness.journal.journal_directory", side_effect=OSError("gone")
+            "graph_harness.journal.journal_directory", side_effect=OSError("gone")
         ):
             self.assertEqual([], list(journal.read(self.home)))
 
@@ -371,7 +371,7 @@ class JournalWriterTests(unittest.TestCase):
 
     def test_prune_reports_nothing_when_the_directory_is_unusable(self) -> None:
         with mock.patch(
-            "agent_harness.journal.journal_directory",
+            "graph_harness.journal.journal_directory",
             side_effect=HarnessError("link-like"),
         ):
             self.assertEqual([], journal.prune(2, self.home))
@@ -386,7 +386,7 @@ class JournalWriterTests(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {}, clear=False),
             mock.patch(
-                "agent_harness.paths.Path.home", side_effect=RuntimeError("no home")
+                "graph_harness.paths.Path.home", side_effect=RuntimeError("no home")
             ),
         ):
             os.environ.pop("GRAPH_HARNESS_HOME", None)
@@ -497,7 +497,7 @@ class WorktreeSnapshotTests(unittest.TestCase):
 
     def test_unavailable_git_degrades_instead_of_raising(self) -> None:
         with mock.patch(
-            "agent_harness.worktree.subprocess.run", side_effect=OSError("no git")
+            "graph_harness.worktree.subprocess.run", side_effect=OSError("no git")
         ):
             observed = worktree.snapshot(self.repo)
 
@@ -532,7 +532,7 @@ class WorktreeSnapshotTests(unittest.TestCase):
         program = (
             "import json, sys;"
             f"sys.path.insert(0, {str(REPOSITORY)!r});"
-            "from agent_harness import worktree;"
+            "from graph_harness import worktree;"
             f"print(json.dumps(worktree.snapshot({str(self.repo)!r})))"
         )
 
@@ -638,7 +638,7 @@ class WorktreeSnapshotTests(unittest.TestCase):
                 return None
             return real(repo, *arguments, **options)  # type: ignore[arg-type]
 
-        with mock.patch("agent_harness.worktree._git", side_effect=failing):
+        with mock.patch("graph_harness.worktree._git", side_effect=failing):
             observed = worktree.snapshot(self.repo)
 
         self.assertTrue(observed["git"])
@@ -719,7 +719,7 @@ class JournalRepositoryReadTests(unittest.TestCase):
         )
 
         with mock.patch(
-            "agent_harness.journal.json.loads", side_effect=json.loads
+            "graph_harness.journal.json.loads", side_effect=json.loads
         ) as loads:
             found = list(journal.read_repo("/repo/a", self.home))
 
@@ -927,7 +927,7 @@ class JournalReadGuardTests(unittest.TestCase):
                 "-c",
                 "import json,sys;"
                 "sys.path.insert(0, sys.argv[1]);"
-                "from agent_harness import journal;"
+                "from graph_harness import journal;"
                 "print(json.dumps([e for e in journal.read(sys.argv[2])]))",
                 str(REPOSITORY),
                 str(self.home),
@@ -1038,8 +1038,8 @@ class JournalReadGuardTests(unittest.TestCase):
         # Without the PermissionError arm the error escapes as an OSError
         # and `journal.append` drops the record. With it, the wait ends in
         # the harness's own timeout, which is a refusal the caller can see.
-        from agent_harness.errors import HarnessError
-        from agent_harness.storage import FileLock
+        from graph_harness.errors import HarnessError
+        from graph_harness.storage import FileLock
 
         locked = self.home / "unwritable"
         locked.mkdir()
@@ -1157,7 +1157,7 @@ class JournalReadGuardTests(unittest.TestCase):
                 "import sys;"
                 "sys.path.insert(0, sys.argv[1]);"
                 "from pathlib import Path;"
-                "from agent_harness import journal;"
+                "from graph_harness import journal;"
                 "print(journal.open_month(Path(sys.argv[2])) is None)",
                 str(REPOSITORY),
                 str(path),

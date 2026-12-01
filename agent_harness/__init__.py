@@ -1,8 +1,5 @@
-"""Deterministic core for the Graph Engineering agent harness."""
+"""Compatibility imports; new integrations should use graph_harness."""
 
-from .errors import HarnessError
-from .graph import Graph
-from .storage import GraphStore
+from graph_harness import Graph, GraphStore, HarnessError, __version__
 
-__all__ = ["Graph", "GraphStore", "HarnessError"]
-__version__ = "0.1.0"
+__all__ = ["Graph", "GraphStore", "HarnessError", "__version__"]

@@ -35,10 +35,21 @@ class PublicSchemaContractTests(unittest.TestCase):
         )
 
     def test_task_graph_schema_names_every_status_the_harness_writes(self) -> None:
-        from agent_harness.graph import STATUSES
+        from graph_harness.graph import STATUSES
 
         node = self.task_graph["$defs"]["node"]
         self.assertEqual(STATUSES, set(node["properties"]["status"]["enum"]))
+
+    def test_graph_and_review_ids_are_optional_uuidv4_fields(self) -> None:
+        self.assertNotIn("graph_id", self.task_graph["required"])
+        self.assertIn("graph_id", self.task_graph["properties"])
+        graph_review = self.task_graph["$defs"]["verification"]
+        for review in (graph_review, self.review_result):
+            self.assertNotIn("review_id", review["required"])
+            self.assertEqual(
+                self.task_graph["properties"]["graph_id"]["pattern"],
+                review["properties"]["review_id"]["pattern"],
+            )
 
     def test_task_graph_schema_preserves_withdrawal_review_history(self) -> None:
         node = self.task_graph["$defs"]["node"]

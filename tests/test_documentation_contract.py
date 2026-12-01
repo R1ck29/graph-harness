@@ -4,7 +4,7 @@ import re
 import unittest
 from pathlib import Path
 
-from agent_harness import (
+from graph_harness import (
     conformance,
     effectiveness,
     journal,
@@ -158,7 +158,7 @@ class DocumentationContractTests(unittest.TestCase):
         self.assertNotIn("It returns immediately when that repository has no", security)
         readme = (REPOSITORY / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("The hook exits immediately when no", readme)
-        self.assertIn("The installed session hooks do write", security)
+        self.assertIn("The installed session hooks append bounded records", security)
         self.assertIn("when there is no graph it records the", security)
 
     def test_the_journal_is_documented_as_forgeable_and_not_an_audit_trail(
@@ -175,6 +175,8 @@ class DocumentationContractTests(unittest.TestCase):
         self.assertIn("They did not", compatibility)
         self.assertIn("CODEX_HOME", compatibility)
         self.assertIn("bypass_suspected", compatibility)
+        self.assertIn("0.155.0-alpha.9", compatibility)
+        self.assertIn("apply_patch", compatibility)
 
     def test_the_plain_language_guide_is_linked_from_the_readme(self) -> None:
         readme = (REPOSITORY / "README.md").read_text(encoding="utf-8")

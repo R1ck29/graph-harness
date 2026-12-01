@@ -18,7 +18,8 @@
     "failed_criteria": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
     "faulty_node_criteria": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
     "affected_downstream_nodes": {"type": "array", "items": {"type": "string"}},
-    "reviewed_at": {"type": "string", "minLength": 1}
+    "reviewed_at": {"type": "string", "minLength": 1},
+    "review_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
   },
   "allOf": [
     {

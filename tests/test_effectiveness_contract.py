@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from agent_harness import effectiveness, journal
+from graph_harness import effectiveness, journal
+from graph_harness.errors import HarnessError
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -169,6 +170,7 @@ class EffectivenessContractTests(unittest.TestCase):
     def test_one_node_in_an_archive_and_its_successor_is_counted_once(self) -> None:
         early = graph(node("a", status="failed", attempts=1))
         late = graph(node("a", status="verified", attempts=2))
+        early["graph_id"] = late["graph_id"] = "11111111-1111-4111-8111-111111111111"
 
         found = effectiveness.report_from_documents([early, late])
 
@@ -182,6 +184,9 @@ class EffectivenessContractTests(unittest.TestCase):
         # totals depend on the alphabetical order of archive filenames.
         stale = graph(node("a", status="running", attempts=3))
         finished = graph(node("a", status="verified", attempts=1))
+        stale["graph_id"] = finished["graph_id"] = (
+            "11111111-1111-4111-8111-111111111111"
+        )
 
         for order in ([stale, finished], [finished, stale]):
             found = effectiveness.report_from_documents(order)
@@ -206,6 +211,9 @@ class EffectivenessContractTests(unittest.TestCase):
             )
         )
         rebuilt = graph(node("a", status="verified", attempts=1))
+        abandoned["graph_id"] = rebuilt["graph_id"] = (
+            "11111111-1111-4111-8111-111111111111"
+        )
 
         found = effectiveness.report_from_documents([abandoned, rebuilt])
 
@@ -226,10 +234,144 @@ class EffectivenessContractTests(unittest.TestCase):
                 ),
             )
         )
+        one["graph_id"] = "11111111-1111-4111-8111-111111111111"
+        one["nodes"][0]["verification"][
+            "review_id"
+        ] = "22222222-2222-4222-8222-222222222222"
 
         found = effectiveness.report_from_documents([one, json.loads(json.dumps(one))])
 
         self.assertEqual(1, found["reviews"]["failed"])
+
+    def test_distinct_graph_ids_keep_identical_objectives_and_nodes_apart(self) -> None:
+        first = graph(node("implement"), objective="Fix login")
+        second = graph(node("implement"), objective="Fix login")
+        first["graph_id"] = "11111111-1111-4111-8111-111111111111"
+        second["graph_id"] = "22222222-2222-4222-8222-222222222222"
+
+        found = effectiveness.report_from_documents([first, second])
+
+        self.assertEqual(2, found["objectives"])
+        self.assertEqual(2, found["nodes"]["total"])
+        self.assertEqual(0, found["legacy_graphs_without_id"])
+
+    def test_legacy_graphs_are_kept_separate_when_lineage_is_unknown(self) -> None:
+        same_objective = graph(node("implement"), objective="Fix login")
+
+        found = effectiveness.report_from_documents([same_objective, same_objective])
+
+        self.assertEqual(2, found["nodes"]["total"])
+        self.assertEqual(2, found["legacy_graphs_without_id"])
+
+    def test_identical_reviews_on_separate_attempts_are_both_counted(self) -> None:
+        failure = review("fail", evidence=[{"kind": "test", "summary": "green"}])
+        document = graph(
+            node(
+                "a",
+                status="failed",
+                attempts=2,
+                evidence=[{"kind": "test", "summary": "green"}],
+                verification=failure,
+                attempt_history=[
+                    {
+                        "attempt": 1,
+                        "evidence": [{"kind": "test", "summary": "green"}],
+                        "verification": json.loads(json.dumps(failure)),
+                    }
+                ],
+            )
+        )
+        document["graph_id"] = "11111111-1111-4111-8111-111111111111"
+
+        found = effectiveness.report_from_documents([document])
+
+        self.assertEqual(2, found["reviews"]["failed"])
+
+    def test_withdrawn_uncertain_reviews_are_counted(self) -> None:
+        document = graph(node("a", status="running", attempts=1))
+        document["graph_id"] = "11111111-1111-4111-8111-111111111111"
+        document["nodes"][0]["review_history"] = [
+            {
+                "verification": review("uncertain", evidence=[]),
+                "submission_evidence": [
+                    {"kind": "test", "summary": "partial evidence"}
+                ],
+                "review_context": {},
+                "submitted_at": "2026-01-01T00:00:00+00:00",
+                "withdrawn_at": "2026-01-01T00:01:00+00:00",
+            }
+        ]
+
+        found = effectiveness.report_from_documents([document])
+
+        self.assertEqual(1, found["reviews"]["uncertain"])
+
+    def test_legacy_uncertain_review_is_not_recounted_after_withdrawal(self) -> None:
+        verification = review("uncertain", evidence=[])
+        verification["reviewed_at"] = "2026-01-01T00:00:30+00:00"
+        early = graph(
+            node(
+                "a",
+                status="awaiting_verification",
+                attempts=1,
+                evidence=[{"kind": "test", "summary": "partial evidence"}],
+                verification=verification,
+            )
+        )
+        early["nodes"][0]["submitted_at"] = "2026-01-01T00:00:00+00:00"
+        later = graph(node("a", status="running", attempts=1))
+        later["nodes"][0]["review_history"] = [
+            {
+                "verification": json.loads(json.dumps(verification)),
+                "submission_evidence": [
+                    {"kind": "test", "summary": "partial evidence"}
+                ],
+                "review_context": {},
+                "submitted_at": "2026-01-01T00:00:00+00:00",
+                "withdrawn_at": "2026-01-01T00:01:00+00:00",
+            }
+        ]
+        early["graph_id"] = later["graph_id"] = "11111111-1111-4111-8111-111111111111"
+
+        found = effectiveness.report_from_documents([early, later])
+
+        self.assertEqual(1, found["reviews"]["uncertain"])
+
+    def test_reused_review_id_with_conflicting_content_is_rejected(self) -> None:
+        first = graph(
+            node("a", status="failed", verification=review("fail", evidence=[]))
+        )
+        second = graph(
+            node("a", status="verified", verification=review("pass", evidence=[]))
+        )
+        for document in (first, second):
+            document["graph_id"] = "11111111-1111-4111-8111-111111111111"
+            document["nodes"][0]["verification"][
+                "review_id"
+            ] = "22222222-2222-4222-8222-222222222222"
+
+        with self.assertRaisesRegex(HarnessError, "conflicting review_id"):
+            effectiveness.report_from_documents([first, second])
+
+    def test_reused_graph_id_with_conflicting_objective_is_rejected(self) -> None:
+        first = graph(node("a"), objective="first")
+        second = graph(node("a"), objective="second")
+        first["graph_id"] = second["graph_id"] = "11111111-1111-4111-8111-111111111111"
+
+        with self.assertRaisesRegex(HarnessError, "conflicting objective"):
+            effectiveness.report_from_documents([first, second])
+
+    def test_malformed_identity_is_refused_instead_of_used_for_grouping(self) -> None:
+        malformed_graph = graph(node("a"))
+        malformed_graph["graph_id"] = "not-a-uuid"
+        with self.assertRaisesRegex(HarnessError, "graph_id"):
+            effectiveness.report_from_documents([malformed_graph])
+
+        malformed_review = graph(node("a", verification=review("pass", evidence=[])))
+        malformed_review["graph_id"] = "11111111-1111-4111-8111-111111111111"
+        malformed_review["nodes"][0]["verification"]["review_id"] = "not-a-uuid"
+        with self.assertRaisesRegex(HarnessError, "review_id"):
+            effectiveness.report_from_documents([malformed_review])
 
     def test_two_objectives_keep_their_nodes_apart(self) -> None:
         first = graph(node("gate"), objective="one")
@@ -358,7 +500,7 @@ class ReportIntegrityTests(unittest.TestCase):
     def test_a_graph_above_the_storage_bound_is_refused_not_read(self) -> None:
         # The graph store already refuses a file this size; a report that
         # read one anyway would be the one place the bound does not hold.
-        from agent_harness import storage
+        from graph_harness import storage
 
         oversized = self.workspace / "task-graph.huge.json"
         padding = "x" * (storage.MAX_GRAPH_BYTES + 1024)
@@ -546,7 +688,7 @@ class ReportIntegrityTests(unittest.TestCase):
         program = (
             "import os, sys, tempfile;"
             f"sys.path.insert(0, {str(REPOSITORY)!r});"
-            "from agent_harness import effectiveness;"
+            "from graph_harness import effectiveness;"
             "d = tempfile.mkdtemp();"
             "os.chdir(d);"
             "os.rmdir(d);"
@@ -578,7 +720,7 @@ class ReportIntegrityTests(unittest.TestCase):
         self.assertEqual(1, found["graphs_read"])
 
     def test_each_report_names_the_version_of_itself(self) -> None:
-        from agent_harness import conformance
+        from graph_harness import conformance
 
         found = effectiveness.report(
             [self._graph("task-graph.json", graph())], home=self.home

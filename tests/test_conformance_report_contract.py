@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from agent_harness import conformance, journal
+from graph_harness import conformance, journal
 from tests import workspace_root
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -26,6 +26,9 @@ class ConformanceReportTests(unittest.TestCase):
         self._directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._directory.cleanup)
         self.home = self._directory.name
+        isolated_codex_home = os.environ["CODEX_HOME"]
+        self.addCleanup(os.environ.__setitem__, "CODEX_HOME", isolated_codex_home)
+        os.environ.pop("CODEX_HOME", None)
 
     def _append(self, event: str, **fields: Any) -> None:
         self.assertTrue(journal.append(journal.record(event, **fields), self.home))
@@ -207,6 +210,49 @@ class ConformanceReportTests(unittest.TestCase):
         self.assertEqual("unattributed", found["verdict"])
         self.assertEqual(0, found["edits"])
         self.assertEqual(6, found["outside_edits"])
+
+    def test_a_multifile_codex_patch_is_one_edit_call(self) -> None:
+        self._append(
+            "session_open",
+            client="codex",
+            session_id="patch",
+            repo="/repo",
+            snapshot=self._snapshot("before"),
+        )
+        for path_id in ("inside-one", "inside-two"):
+            self._append(
+                "edit",
+                client="codex",
+                session_id="patch",
+                repo="/repo",
+                tool="apply_patch",
+                path_id=path_id,
+                call_id="one-patch",
+            )
+        self._append(
+            "edit",
+            client="codex",
+            session_id="patch",
+            repo="/repo",
+            tool="apply_patch",
+            path_id="outside",
+            call_id="one-patch",
+            outside=True,
+        )
+        self._append(
+            "session_close",
+            client="codex",
+            session_id="patch",
+            repo="/repo",
+            snapshot=self._snapshot("after"),
+        )
+
+        found = self._report(include_codex=False)["sessions"][0]
+
+        self.assertEqual("bypass", found["verdict"])
+        self.assertEqual(2, found["changed_files"])
+        self.assertEqual(1, found["edits"])
+        self.assertEqual(1, found["outside_edits"])
 
     def test_a_rate_counts_only_sessions_that_could_be_judged(self) -> None:
         self._session("unattributed")

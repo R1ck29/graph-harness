@@ -38,8 +38,8 @@ class QuickStartContractTests(unittest.TestCase):
         project = (REPOSITORY / "pyproject.toml").read_text(encoding="utf-8")
         script = GRAPHCTL.read_text(encoding="utf-8")
 
-        self.assertIn('graphctl = "agent_harness.cli:main"', project)
-        self.assertIn("from agent_harness.cli import main", script)
+        self.assertIn('graphctl = "graph_harness.cli:main"', project)
+        self.assertIn("from graph_harness.cli import main", script)
 
     def test_source_cli_completes_the_documented_quickstart(self) -> None:
         with tempfile.TemporaryDirectory(dir=workspace_root()) as directory:

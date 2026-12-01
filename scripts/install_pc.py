@@ -20,17 +20,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent_harness.paths import (  # noqa: E402
+from graph_harness.paths import (  # noqa: E402
     INSTALL_DIRECTORY,
     is_link_like,
 )
-from agent_harness.session_hooks import EDIT_TOOLS  # noqa: E402
+from graph_harness.session_hooks import EDIT_TOOLS  # noqa: E402
 
 SKILL_NAMES = (
     "graph-planning",
     "graph-execution",
     "independent-verification",
     "selective-recovery",
+    "ponytail",
 )
 MANAGED_BEGIN = "<!-- BEGIN graph-engineering-agent-harness -->"
 MANAGED_END = "<!-- END graph-engineering-agent-harness -->"
@@ -73,6 +74,72 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(65_536), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _runtime_hashes(runtime_bin: Path) -> dict[str, str]:
+    """Inspect the installed package without source checkout/PYTHONPATH shadowing."""
+    python = runtime_bin / ("python.exe" if os.name == "nt" else "python")
+    probe = """
+import hashlib, importlib, json
+from pathlib import Path
+hashes = {}
+for package in ('graph_harness', 'agent_harness'):
+    root = Path(importlib.import_module(package).__file__).parent
+    for path in sorted(root.rglob('*.py')):
+        relative = path.relative_to(root)
+        module = '.'.join(relative.with_suffix('').parts)
+        if module.endswith('.__init__'):
+            module = module[:-9]
+        importlib.import_module(package if module == '__init__' else package + '.' + module)
+        hashes[package + '/' + relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+print(json.dumps(hashes))
+"""
+    try:
+        with tempfile.TemporaryDirectory(prefix="graph-harness-check-") as temporary:
+            result = subprocess.run(
+                [str(python), "-I", "-B", "-c", probe],
+                cwd=temporary,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+        hashes = json.loads(result.stdout)
+        if (
+            not isinstance(hashes, dict)
+            or not hashes
+            or not all(
+                isinstance(key, str) and isinstance(value, str)
+                for key, value in hashes.items()
+            )
+        ):
+            raise ValueError("invalid package fingerprint")
+        return cast("dict[str, str]", hashes)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip()[-500:]
+        raise InstallError(
+            f"runtime inspection failed for {python} (exit {exc.returncode}): {detail}"
+        ) from exc
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise InstallError(f"runtime inspection failed for {python}: {exc}") from exc
+
+
+def _source_runtime_hashes() -> dict[str, str]:
+    return {
+        package + "/" + path.relative_to(ROOT / package).as_posix(): _sha256(path)
+        for package in ("graph_harness", "agent_harness")
+        for path in (ROOT / package).rglob("*.py")
+    }
+
+
+def _runtime_executable_hashes(runtime_bin: Path) -> dict[str, str]:
+    return {
+        path.name: _sha256(path)
+        for path in (
+            _graphctl_executable(runtime_bin),
+            *_hook_commands(runtime_bin).values(),
+        )
+    }
 
 
 def _atomic_write(path: Path, payload: bytes) -> None:
@@ -416,11 +483,12 @@ def _create_runtime(install_root: Path, python: Path) -> Path:
         staged_source = Path(temporary) / "source"
         staged_source.mkdir()
         shutil.copy2(ROOT / "pyproject.toml", staged_source / "pyproject.toml")
-        shutil.copytree(
-            ROOT / "agent_harness",
-            staged_source / "agent_harness",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        )
+        for package in ("graph_harness", "agent_harness"):
+            shutil.copytree(
+                ROOT / package,
+                staged_source / package,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
         subprocess.run(
             [
                 str(pip),
@@ -622,6 +690,11 @@ def install(home: Path, install_root: Path, runtime_bin: Path, dry_run: bool) ->
     if dry_run:
         print("dry-run: installation preflight passed; no files written")
         return
+    runtime_hashes = _runtime_hashes(runtime_bin)
+    if runtime_hashes != _source_runtime_hashes():
+        raise InstallError(
+            "runtime drift: installed Python package differs from source"
+        )
     payload = install_root / "payload"
     for relative, source in _asset_sources().items():
         destination = payload / relative
@@ -650,10 +723,8 @@ def install(home: Path, install_root: Path, runtime_bin: Path, dry_run: bool) ->
     settings_changed = rendered_settings != (
         settings_path.read_bytes() if settings_path.exists() else b""
     )
-    # Codex documents the same events and the same payload, and its hook file
-    # is written even though the clients measured here parse it without
-    # running it: the entries cost nothing while that holds, and doctor
-    # reports from journal records whether they have ever fired.
+    # The hook file is written for both clients; doctor reports from journal
+    # records whether each client's hooks have fired.
     rendered_codex = _json_bytes(codex_hooks)
     codex_changed = rendered_codex != (
         codex_hooks_path.read_bytes() if codex_hooks_path.exists() else b""
@@ -679,6 +750,9 @@ def install(home: Path, install_root: Path, runtime_bin: Path, dry_run: bool) ->
         "version": 1,
         "home": str(home),
         "runtime_bin": str(runtime_bin),
+        "runtime_hashes": runtime_hashes,
+        "runtime_executable_hashes": _runtime_executable_hashes(runtime_bin),
+        "packaging_hash": _sha256(ROOT / "pyproject.toml"),
         "targets": [str(path) for path in targets],
         "source_hashes": {
             str(relative): _sha256(source)
@@ -701,12 +775,24 @@ def _managed_hook_files(
 
 
 def check(home: Path, install_root: Path, runtime_bin: Path) -> None:
-    if not _load_manifest(install_root / "manifest.json"):
+    manifest = _load_manifest(install_root / "manifest.json")
+    if not manifest:
         raise InstallError("install drift: manifest is missing")
     targets, block, settings, codex_hooks = _expected_state(
         home, install_root, runtime_bin
     )
     problems: list[str] = []
+    runtime_hashes = _runtime_hashes(runtime_bin)
+    if runtime_hashes != _source_runtime_hashes():
+        problems.append("runtime package differs from source")
+    if manifest.get("runtime_hashes") != runtime_hashes:
+        problems.append("runtime package differs from install manifest")
+    if manifest.get("runtime_executable_hashes") != _runtime_executable_hashes(
+        runtime_bin
+    ):
+        problems.append("runtime executables differ from install manifest")
+    if manifest.get("packaging_hash") != _sha256(ROOT / "pyproject.toml"):
+        problems.append("runtime packaging configuration changed; reinstall required")
     for relative, source in _asset_sources().items():
         installed = install_root / "payload" / relative
         if not installed.is_file() or _sha256(installed) != _sha256(source):
@@ -824,6 +910,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                     install_root / "venv" / ("Scripts" if os.name == "nt" else "bin")
                 )
         runtime_bin = runtime_bin.absolute()
+        if args.runtime_bin_dir is not None:
+            try:
+                relative = runtime_bin.relative_to(args.home.absolute())
+            except ValueError as exc:
+                raise InstallError(
+                    "runtime binary directory leaves the selected home"
+                ) from exc
+            current = args.home.absolute()
+            for part in relative.parts:
+                current = current / part
+                if is_link_like(current):
+                    raise InstallError("runtime binary directory contains a link")
+        runtime_bin = runtime_bin.resolve(strict=False)
+        owned_bin = (
+            install_root / "venv" / ("Scripts" if os.name == "nt" else "bin")
+        ).resolve(strict=False)
+        if runtime_bin != owned_bin or not _path_is_within(runtime_bin, install_root):
+            raise InstallError(
+                "runtime binary directory must be the installation's owned venv"
+            )
         targets = _targets(home, install_root / "payload", runtime_bin)
         _preflight_user_paths(home, targets)
         if args.check:

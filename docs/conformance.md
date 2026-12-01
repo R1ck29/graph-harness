@@ -18,15 +18,20 @@ successful state change.
 | --- | --- | --- |
 | `session_open` | `SessionStart` | client, session, repository, snapshot |
 | `turn_end` | `Stop` | client, session, repository, snapshot |
-| `session_close` | `SessionEnd` | as above, plus the client's stated reason |
+| `session_close` | `SessionEnd` | client, session, repository, snapshot |
 | `graph_transition` | `graphctl`, after a handler succeeds | command, node, resulting status, actor |
 | `bypass_reported` | `SessionStart`, when it reports | the session it named |
 | `edit` | `PostToolUse`, on an editing tool | client, session, repository, tool name, hashed path |
 
 An `edit` record carries `path_id`, the first twelve hexadecimal characters of
-the SHA-256 of the path relative to the repository. **The path itself is never
-recorded.** A path is content enough — a filename can name a customer — and the
-hash still counts how many distinct files a session touched.
+the HMAC-SHA-256 of the path relative to the repository. The per-install key is
+stored privately in `path-id.key`. **The path itself is never recorded.** A
+path is content enough — a filename can name a customer — and the keyed hash
+still counts how many distinct files a session touched.
+One successful Codex `apply_patch` can name several files. It produces one
+hashed path per file and a shared hashed `call_id`, so the report counts the
+files separately and the editing tool invocation once. The patch text and
+unhashed paths are never journaled.
 
 No file contents, prompt, or transcript is recorded. A record is capped at
 `MAX_JOURNAL_LINE_BYTES`; an over-long one sheds its variable fields rather
@@ -136,7 +141,7 @@ one directory.
 | `unattributed` | no edit records, so nothing says who changed what; excluded from the rate |
 | `incomplete` | opened, never ended |
 | `unobserved` | no opening record |
-| `bypass_suspected` | a Codex session, which runs no hooks at all, so its window is a row lifetime rather than a run |
+| `bypass_suspected` | a Codex store row with no hook observation; its window is a row lifetime rather than a run |
 
 Each verdict carries `confidence`, `changed_files` and `edits`, and two
 fields about time. The tree context is there only for a session that was
@@ -169,11 +174,12 @@ validating it.
 
 ## Attribution
 
-A `graphctl` run counts for a session when its journal position falls strictly
-inside that session's window. Attribution by session identifier was tried and
-abandoned: only one client exports one, so a run from a plain terminal, from
-Codex, or from a script counted for no session at all, and the session that had
-in fact used the graph was then accused.
+A `graphctl` run carrying the session identifier counts for that session from
+its start onward, including when the record was flushed after its close. A run
+without an identifier counts when its journal position falls strictly inside
+the session's window. The latter covers a plain terminal or script. An
+identifier accidentally left in a later shell can make a past session appear
+to have used the graph; that case favors silence over a false accusation.
 
 Positions are used rather than timestamps throughout. Timestamps carry one
 second of precision, and a record can be missing one entirely.
@@ -220,7 +226,13 @@ tell who changed what, the second would claim nothing changed.
 `graphctl effectiveness` folds every graph file it is given — the live one and
 the archived rounds — into counts about the harness's own outcomes: nodes
 verified, how many on the first attempt, an attempt histogram, budgets
-exhausted, attempts granted, nodes superseded, and reviews passed and failed.
+exhausted, attempts granted, nodes superseded, and reviews passed, failed, or
+marked uncertain. New graphs carry an immutable `graph_id`, and each review
+carries a `review_id`, so an archive and its successor share one lineage while
+separate attempts count separately. Legacy graphs without an ID remain readable
+but are counted separately; `legacy_graphs_without_id` reports how many cannot
+be safely matched to an archive. A repeated objective title does not prove a
+shared lineage.
 
 The figure it exists for is `failed_despite_test_evidence`: reviews that
 rejected a node whose executor had already submitted evidence of kind `test`.
@@ -254,8 +266,8 @@ Three limits on reading it, all real:
   malformed
   ```
 
-It reads and writes nothing. Each node is counted once however many archives it
-appears in, and **every archive's reviews are kept**: a node re-created by a
+It reads and writes nothing. Each identified node is counted once however many
+archives in its lineage contain it, and **every distinct review is kept**: a node re-created by a
 rebuild without its history would otherwise drop a recorded failure from the
 count, which is the same laundering by rebuild that `core/protocol.md` says the
 escape hatches exist to prevent. Where two archives disagree about a node, the

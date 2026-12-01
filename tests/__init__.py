@@ -14,66 +14,35 @@ import multiprocessing
 import os
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
-# One named home for every workspace a test builds inside the repository.
-#
-# Several tests need their workspace to be inside this repository, and they
-# used to take it straight from `tempfile.TemporaryDirectory(dir=REPOSITORY)`.
-# That cleans up on a normal exit and not on a kill, so an interrupted run
-# left `tmpXXXXXXXX/` behind at the top level — 42 had accumulated before
-# anyone noticed, because each held only an empty directory and git cannot
-# see an empty directory, so `git status` stayed clean.
-#
-# Collecting them under one name fixes both halves: what is left is
-# unambiguously ours, so it can be removed without pattern-matching names
-# that might belong to somebody else, and one `.gitignore` entry is visible
-# where `tmp*` scattered at the root was not.
+# Every independent run owns one child directory. Spawn workers share their
+# parent's token; an ordinary subprocess import starts an independent run.
+# The process name is assigned before spawn imports __main__; parent_process()
+# is still None during that import and cannot identify the child yet.
+# Never sweep another run: even an apparently abandoned directory may belong
+# to a process whose liveness cannot be checked portably and safely.
 WORKSPACE_ROOT = REPOSITORY / ".test-workspaces"
+if multiprocessing.current_process().name == "MainProcess":
+    os.environ["GRAPH_HARNESS_TEST_RUN"] = uuid.uuid4().hex
+_RUN_TOKEN = os.environ["GRAPH_HARNESS_TEST_RUN"]
+if len(_RUN_TOKEN) != 32 or any(c not in "0123456789abcdef" for c in _RUN_TOKEN):
+    raise RuntimeError("invalid test run token")
+RUN_WORKSPACE = WORKSPACE_ROOT / _RUN_TOKEN
 
 
 def _clear_workspace_root() -> None:
-    """Remove the workspace root, refusing to remove anything else.
+    """Remove only this run's workspace, after guarding the deletion boundary."""
 
-    Every check below is here because the unguarded version of this function
-    deleted this repository. It was three lines — a module-level
-    ``shutil.rmtree(WORKSPACE_ROOT, ignore_errors=True)`` — and a mutation
-    test that set ``WORKSPACE_ROOT = REPOSITORY`` to prove the sweep was
-    load-bearing. Importing the module was enough to fire it: source,
-    history and virtualenv were gone in one call, recovered only from a
-    filesystem snapshot.
-
-    So: the target is resolved and checked to be a directory of the expected
-    name directly inside the repository, never the repository itself and
-    never reached through a symlink. And it raises rather than passing
-    quietly — ``ignore_errors=True`` is what made the original silent.
-    """
-
-    # Not in a multiprocessing child. Under the spawn start method — the
-    # default on macOS and Windows — every pool worker re-imports this
-    # package and so runs this sweep, and eight of them raced each other
-    # inside one `shutil.rmtree`: the loser raised `FileNotFoundError` out of
-    # its own import, which the pool reported only as a worker that died for
-    # no stated reason, and the interrupted walk left directory entries that
-    # `os.scandir` then answered with `Stale NFS file handle`. Measured at 11
-    # failures in 12 attempts with the root populated, which is why
-    # `test_concurrent_appends_lose_no_line_and_interleave_none` failed
-    # intermittently and only on the spawn platforms.
-    #
-    # The sweep cannot be made forgiving — `ignore_errors=True` is what
-    # destroyed this repository once — so the answer is not to run it where
-    # it has nothing to clean. A child inherits a run its parent already
-    # swept for, and its own workspaces are the parent's to remove.
-    if multiprocessing.parent_process() is not None:
+    if multiprocessing.current_process().name != "MainProcess":
         return
     root = WORKSPACE_ROOT
     repository = REPOSITORY.resolve()
     if root.is_symlink():
         raise RuntimeError(f"workspace root is a symlink: {root}")
-    if not root.exists():
-        return
     resolved = root.resolve()
     if resolved == repository:
         raise RuntimeError("refusing to remove the repository itself")
@@ -81,7 +50,13 @@ def _clear_workspace_root() -> None:
         raise RuntimeError(f"workspace root is not inside the repository: {resolved}")
     if resolved.name != ".test-workspaces":
         raise RuntimeError(f"unexpected workspace root name: {resolved.name}")
-    shutil.rmtree(resolved)
+    target = RUN_WORKSPACE
+    if target.is_symlink() or target.resolve().parent != resolved:
+        raise RuntimeError("run workspace is outside its guarded root")
+    if target.name != _RUN_TOKEN:
+        raise RuntimeError("run workspace is not owned by this run")
+    if target.exists():
+        shutil.rmtree(target)
 
 
 # What a copy of the checkout must not carry: `.git` would make the copy a
@@ -102,12 +77,12 @@ def copy_repository(into: Path) -> Path:
 def workspace_root() -> Path:
     """Return the directory that holds test workspaces, ready for use."""
 
-    WORKSPACE_ROOT.mkdir(exist_ok=True)
-    return WORKSPACE_ROOT
+    RUN_WORKSPACE.mkdir(parents=True, exist_ok=True)
+    return RUN_WORKSPACE
 
 
-# Cleared on import as well as at exit, so a run that was killed is cleaned
-# by the next one rather than accumulating.
+# Validate the deletion boundary on import; remove only our own run on exit.
+# Killed runs stay under the ignored container for explicit cleanup while idle.
 _clear_workspace_root()
 atexit.register(_clear_workspace_root)
 
@@ -118,4 +93,7 @@ atexit.register(_clear_workspace_root)
 # the very thing this exists to prevent.
 _isolated_home = tempfile.mkdtemp(prefix="graph-harness-tests.")
 os.environ["GRAPH_HARNESS_HOME"] = _isolated_home
+# Codex's SQLite state is separate from the harness journal. Isolate that
+# reader too, so reporting tests never inspect the developer's real sessions.
+os.environ["CODEX_HOME"] = str(Path(_isolated_home) / ".codex")
 atexit.register(shutil.rmtree, _isolated_home, True)

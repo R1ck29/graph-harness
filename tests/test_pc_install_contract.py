@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
@@ -21,6 +22,7 @@ SKILL_NAMES = (
     "graph-execution",
     "independent-verification",
     "selective-recovery",
+    "ponytail",
 )
 MANAGED_BEGIN = "<!-- BEGIN graph-engineering-agent-harness -->"
 MANAGED_END = "<!-- END graph-engineering-agent-harness -->"
@@ -34,17 +36,113 @@ class PcInstallContractTests(unittest.TestCase):
         self.addCleanup(self._temporary_directory.cleanup)
         self.home = Path(self._temporary_directory.name) / "home"
         self.home.mkdir()
+        self.home = self.home.resolve()
         self.codex = self.home / ".codex"
         self.codex_skills = self.home / ".agents"
         self.claude = self.home / ".claude"
-        self.runtime_bin = self.home / "runtime-bin"
-        self.runtime_bin.mkdir()
+        self.runtime_bin, self.runtime_package = self._runtime(
+            self.home / ".local/share/graph-engineering-agent-harness/venv"
+        )
         suffix = ".exe" if os.name == "nt" else ""
         self.graphctl = self._fake_executable(f"graphctl{suffix}")
         self.stop_guard = self._fake_executable(f"graphctl-claude-stop{suffix}")
         self.session_start = self._fake_executable(f"graphctl-session-start{suffix}")
         self.session_end = self._fake_executable(f"graphctl-session-end{suffix}")
         self.edit_hook = self._fake_executable(f"graphctl-edit{suffix}")
+
+    @staticmethod
+    def _runtime(root: Path) -> tuple[Path, Path]:
+        venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(root)
+        bin_directory = root / ("Scripts" if os.name == "nt" else "bin")
+        site_packages = (
+            root / "Lib/site-packages"
+            if os.name == "nt"
+            else root
+            / f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
+        )
+        package = site_packages / "graph_harness"
+        for name in ("graph_harness", "agent_harness"):
+            shutil.copytree(
+                REPOSITORY / name,
+                site_packages / name,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+        return bin_directory, package
+
+    def test_check_detects_runtime_drift_outside_checkout(self) -> None:
+        self._install()
+        module = self.runtime_package / "claude_hook.py"
+        module.write_bytes(module.read_bytes() + b"\n# stale runtime\n")
+        checked = self._run("--check")
+        self.assertEqual(2, checked.returncode, checked.stdout + checked.stderr)
+        self.assertIn("runtime", checked.stderr)
+
+    def test_install_refuses_runtime_outside_owned_venv(self) -> None:
+        external_bin, _ = self._runtime(self.home / "other-venv")
+        for executable in (
+            self.graphctl,
+            self.stop_guard,
+            self.session_start,
+            self.session_end,
+            self.edit_hook,
+        ):
+            shutil.copy2(executable, external_bin / executable.name)
+        result = self._run("--runtime-bin-dir", str(external_bin))
+
+        self.assertEqual(2, result.returncode)
+        self.assertIn("runtime", result.stderr)
+        self.assertFalse((self.home / ".claude/settings.json").exists())
+
+    @unittest.skipIf(os.name == "nt", "directory symlink permissions vary on Windows")
+    def test_install_refuses_a_retargetable_runtime_alias(self) -> None:
+        alias = self.home / "venv-alias"
+        alias.symlink_to(self.runtime_bin.parent, target_is_directory=True)
+
+        result = self._run("--runtime-bin-dir", str(alias / self.runtime_bin.name))
+
+        self.assertEqual(2, result.returncode)
+        self.assertIn("runtime", result.stderr)
+        self.assertFalse((self.home / ".claude/settings.json").exists())
+
+    def test_check_rejects_missing_broken_and_extra_runtime_modules(self) -> None:
+        self._install()
+        module = self.runtime_package / "claude_hook.py"
+        original = module.read_bytes()
+        for content in (None, b"this is invalid python !!!\n"):
+            with self.subTest(content=content):
+                module.unlink(missing_ok=True)
+                if content is not None:
+                    module.write_bytes(content)
+                checked = self._run("--check")
+                self.assertEqual(2, checked.returncode)
+                self.assertIn("runtime", checked.stderr)
+                module.write_bytes(original)
+        (self.runtime_package / "obsolete.py").write_text("# obsolete\n")
+        self.assertEqual(2, self._run("--check").returncode)
+
+    def test_check_rejects_missing_runtime_interpreter(self) -> None:
+        self._install()
+        (self.runtime_bin / ("python.exe" if os.name == "nt" else "python")).unlink()
+        checked = self._run("--check")
+        self.assertEqual(2, checked.returncode)
+        self.assertIn("runtime", checked.stderr)
+
+    def test_manifest_records_runtime_and_packaging_fingerprints(self) -> None:
+        self._install()
+        manifest = json.loads(
+            (
+                self.home / ".local/share/graph-engineering-agent-harness/manifest.json"
+            ).read_text()
+        )
+        self.assertIn("graph_harness/claude_hook.py", manifest["runtime_hashes"])
+        self.assertIn("agent_harness/claude_hook.py", manifest["runtime_hashes"])
+        self.assertEqual(
+            pc_installer._sha256(REPOSITORY / "pyproject.toml"),
+            manifest["packaging_hash"],
+        )
+        self.assertEqual(0, self._run("--check").returncode)
+        self.graphctl.write_text("#!/bin/sh\nexit 1\n")
+        self.assertEqual(2, self._run("--check").returncode)
 
     def _fake_executable(self, name: str) -> Path:
         executable = self.runtime_bin / name
@@ -177,7 +275,8 @@ class PcInstallContractTests(unittest.TestCase):
             ]
             self.assertEqual(1, len(entries), document)
             self.assertEqual(
-                "Edit|Write|MultiEdit|NotebookEdit", entries[0].get("matcher")
+                "Edit|Write|MultiEdit|NotebookEdit|apply_patch",
+                entries[0].get("matcher"),
             )
 
     def test_an_unrelated_claude_post_tool_use_entry_survives(self) -> None:
@@ -740,7 +839,8 @@ class PcInstallContractTests(unittest.TestCase):
 
         self.assertNotEqual(0, checked.returncode)
         self.assertIn("manifest is missing", (checked.stdout + checked.stderr).lower())
-        self.assertFalse(install_root.exists())
+        self.assertFalse((install_root / "manifest.json").exists())
+        self.assertFalse((install_root / "payload").exists())
 
     def test_missing_home_returns_a_controlled_error(self) -> None:
         missing_home = self.home.parent / "missing-home"
@@ -772,7 +872,8 @@ class PcInstallContractTests(unittest.TestCase):
         self.assertEqual(
             "user-owned executable\n", conflict.read_text(encoding="utf-8")
         )
-        self.assertFalse(install_root.exists())
+        self.assertFalse((install_root / "manifest.json").exists())
+        self.assertFalse((install_root / "payload").exists())
 
     def test_runtime_build_uses_a_staged_source_outside_the_checkout(self) -> None:
         observed_sources: list[Path] = []
@@ -785,7 +886,7 @@ class PcInstallContractTests(unittest.TestCase):
             observed_sources.append(source)
             self.assertNotEqual(REPOSITORY, source)
             self.assertTrue((source / "pyproject.toml").is_file())
-            self.assertTrue((source / "agent_harness/cli.py").is_file())
+            self.assertTrue((source / "graph_harness/cli.py").is_file())
             self.assertFalse((source / ".git").exists())
 
         with patch("subprocess.run", side_effect=inspect_run):
@@ -813,8 +914,9 @@ class PcInstallContractTests(unittest.TestCase):
     ) -> None:
         spaced_home = self.home.parent / "home with spaces"
         spaced_home.mkdir()
-        runtime_bin = spaced_home / "runtime with spaces"
-        runtime_bin.mkdir()
+        runtime_bin, _ = self._runtime(
+            spaced_home / ".local/share/graph-engineering-agent-harness/venv"
+        )
         for name in (
             "graphctl",
             "graphctl-claude-stop",

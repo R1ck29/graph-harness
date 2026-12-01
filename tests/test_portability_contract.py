@@ -14,9 +14,9 @@ from types import ModuleType, SimpleNamespace
 from typing import cast
 from unittest import mock
 
-from agent_harness.evals import load_cases, run_suite
-from agent_harness.errors import HarnessError
-from agent_harness.paths import is_link_like
+from graph_harness.evals import load_cases, run_suite
+from graph_harness.errors import HarnessError
+from graph_harness.paths import is_link_like
 from tests import workspace_root
 
 REPOSITORY = Path(__file__).resolve().parents[1]

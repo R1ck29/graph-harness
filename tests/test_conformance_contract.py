@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from agent_harness import cli, codex_sessions, conformance, journal
-from agent_harness.errors import HarnessError
-from agent_harness.graph import utc_from_epoch
+from graph_harness import cli, codex_sessions, conformance, journal
+from graph_harness.errors import HarnessError
+from graph_harness.graph import utc_from_epoch
 from tests import workspace_root
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -111,7 +111,7 @@ class TransitionJournalTests(unittest.TestCase):
     def test_an_unwritable_journal_leaves_the_command_unchanged(self) -> None:
         self._init()
 
-        with mock.patch("agent_harness.journal.append", return_value=False) as blocked:
+        with mock.patch("graph_harness.journal.append", return_value=False) as blocked:
             arguments = cli.build_parser().parse_args(
                 ["--graph", str(self.graph), "status"]
             )
@@ -128,7 +128,7 @@ class TransitionJournalTests(unittest.TestCase):
         self.assertEqual(0, started.returncode, started.stderr)
 
         with mock.patch(
-            "agent_harness.journal.append", side_effect=OSError("journal is gone")
+            "graph_harness.journal.append", side_effect=OSError("journal is gone")
         ):
             arguments = cli.build_parser().parse_args(
                 ["--graph", str(self.graph), "status"]
@@ -164,7 +164,7 @@ class TransitionJournalTests(unittest.TestCase):
         # journal.record is reached only from _observe, after the state change
         # has been written, so failing it isolates the observation layer.
         with mock.patch(
-            "agent_harness.cli.journal.record", side_effect=OSError("journal is gone")
+            "graph_harness.cli.journal.record", side_effect=OSError("journal is gone")
         ):
             outcome = cli.main(
                 ["--graph", str(self.graph), "start", "task", "--executor-id", "e"]
@@ -611,14 +611,14 @@ class DoctorDiagnosticsTests(unittest.TestCase):
         self.assertIn("lock_path", report)
 
     def test_doctor_does_not_import_the_installer_scripts(self) -> None:
-        source = (REPOSITORY / "agent_harness" / "cli.py").read_text(encoding="utf-8")
+        source = (REPOSITORY / "graph_harness" / "cli.py").read_text(encoding="utf-8")
 
         self.assertNotIn("import scripts", source)
         self.assertNotIn("from scripts", source)
 
 
 class CodexSessionReaderTests(unittest.TestCase):
-    """Codex hooks do not run on the measured clients; its own store is the source."""
+    """Codex's store supplies fallback rows for sessions without hook records."""
 
     def setUp(self) -> None:
         self._directory = tempfile.TemporaryDirectory()
@@ -626,7 +626,8 @@ class CodexSessionReaderTests(unittest.TestCase):
         self.home = Path(self._directory.name)
         self.codex = self.home / ".codex"
         self.codex.mkdir()
-        self.addCleanup(os.environ.pop, "CODEX_HOME", None)
+        isolated_codex_home = os.environ["CODEX_HOME"]
+        self.addCleanup(os.environ.__setitem__, "CODEX_HOME", isolated_codex_home)
         os.environ.pop("CODEX_HOME", None)
 
     def _store(self, name: str, columns: str, rows: list[tuple[object, ...]]) -> Path:
@@ -645,6 +646,29 @@ class CodexSessionReaderTests(unittest.TestCase):
     ) -> None:
         self.assertIsNone(codex_sessions.state_path(self.home))
         self.assertEqual([], codex_sessions.sessions(self.home))
+
+    def test_hook_observed_codex_session_replaces_store_fallback(self) -> None:
+        self._store(
+            "state_5.sqlite",
+            "id TEXT, cwd TEXT, created_at INTEGER, updated_at INTEGER, source TEXT",
+            [("same-session", "/repo", 1788088667, 1788088674, "exec")],
+        )
+        for event in ("session_open", "edit", "session_close"):
+            fields: dict[str, Any] = {
+                "client": "codex",
+                "session_id": "same-session",
+                "repo": "/repo",
+            }
+            if event == "edit":
+                fields.update(tool="apply_patch", path_id="abcdef123456")
+            self.assertTrue(journal.append(journal.record(event, **fields), self.home))
+
+        report = conformance.report(self.home)
+
+        self.assertEqual(1, len(report["sessions"]))
+        self.assertEqual("same-session", report["sessions"][0]["session_id"])
+        self.assertEqual("observed", report["sessions"][0]["bounds"])
+        self.assertEqual(0, report["counts"]["bypass_suspected"])
 
     def test_the_highest_generation_store_is_the_one_read(self) -> None:
         columns = (
@@ -923,6 +947,9 @@ class UnobservedWindowTests(unittest.TestCase):
         self._directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._directory.cleanup)
         self.home = Path(self._directory.name)
+        isolated_codex_home = os.environ["CODEX_HOME"]
+        self.addCleanup(os.environ.__setitem__, "CODEX_HOME", isolated_codex_home)
+        os.environ.pop("CODEX_HOME", None)
 
     def _codex_store(self, rows: list[tuple[object, ...]]) -> None:
         codex = self.home / ".codex"

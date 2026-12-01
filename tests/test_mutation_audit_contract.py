@@ -26,7 +26,7 @@ class MutationAuditContractTests(unittest.TestCase):
         # before anything is written.
         for inside in (
             REPOSITORY,
-            REPOSITORY / "agent_harness",
+            REPOSITORY / "graph_harness",
             REPOSITORY / "does-not-exist-yet" / "deeper",
         ):
             with self.subTest(target=str(inside)):
@@ -60,7 +60,7 @@ class MutationAuditContractTests(unittest.TestCase):
         # green on 3.10 while the tool was broken. Both shapes are fed here.
         guard = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_x",
@@ -91,7 +91,7 @@ class MutationAuditContractTests(unittest.TestCase):
         # objector while the author believed it was doing the work.
         guard = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_shared",
@@ -119,7 +119,7 @@ class MutationAuditContractTests(unittest.TestCase):
         # components than `tests.test_mod` is not refused for its depth.
         nested = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_shared",
@@ -139,7 +139,7 @@ class MutationAuditContractTests(unittest.TestCase):
         # protection, which this file has already got wrong once elsewhere.
         focusless = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_shared",
@@ -255,7 +255,7 @@ class MutationAuditContractTests(unittest.TestCase):
             )
         guard = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_shared",
@@ -267,7 +267,7 @@ class MutationAuditContractTests(unittest.TestCase):
 
         absent = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_absent",
@@ -282,7 +282,7 @@ class MutationAuditContractTests(unittest.TestCase):
         # guarantee. Proved by making the copier raise if it is reached.
         guard = mutation_audit.Guard(
             name="probe",
-            relative="agent_harness/journal.py",
+            relative="graph_harness/journal.py",
             old="x",
             new="y",
             pinned_by="test_absent_everywhere",

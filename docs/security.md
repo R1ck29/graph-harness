@@ -36,9 +36,10 @@ must exactly match canonical skills. Claude hooks are opt-in because enabling a
 project hook executes local repository code. The example project hook makes no
 network calls and writes nothing.
 
-The installed session hooks do write: each appends one bounded record to the
-observation journal beneath the home. They write nothing else, make no network
-call, and read no file in the repository beyond what `git` reports about it.
+The installed session hooks append bounded records to the observation journal
+beneath the home. The edit hook also creates a private `path-id.key` on first
+use and reads it thereafter. They make no network call and read no file in the
+repository beyond what `git` reports about it.
 A failure to write degrades to writing nothing; it never changes a hook's exit
 code or a command's result.
 
@@ -91,15 +92,24 @@ operational records.
 
 The `PostToolUse` hook records that an editing tool ran: the client, the
 session, the repository root, the tool's name, and `path_id` — the first twelve
-hexadecimal characters of the SHA-256 of the edited path relative to the
-repository.
+hexadecimal characters of an HMAC-SHA-256 of the edited path relative to the
+repository. Its 32-byte key lives in the installation's private `path-id.key`
+file (mode `0600` on POSIX) and persists across reinstallations. A successful
+Codex `apply_patch` may produce several path hashes,
+linked by one hashed call identifier.
 
 **The path itself is never recorded, and neither is any file content.** A path
 is content enough: a filename can name a customer, so `clients/acme/contract.md`
-would leak one by existing in a log. The hash counts how many distinct files a
-session touched and identifies none of them. Nothing in the payload a client
-sends — the edit's old text, its new text, the file's contents — is read or
-stored.
+would leak one by existing in a log. The keyed hash counts distinct files
+without letting a reader of the journal guess names from a public hash. A
+process that can also read the key can test guesses. For Codex `apply_patch`, the hook
+examines the patch's file headers in memory to identify paths after the tool
+reports success. It never writes the patch body, old or new text, or file
+contents to the journal.
+
+Journal entries written before the keyed-hash update retain their earlier
+unkeyed path IDs until retention pruning or explicit deletion. The new key
+protects only newly recorded edits.
 
 An edit outside the repository adds one boolean, `outside: true`, and nothing
 else — the identifier stays a hash of the whole path, so the record says that

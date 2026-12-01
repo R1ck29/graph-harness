@@ -11,16 +11,93 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from agent_harness import cli
-from agent_harness.errors import HarnessError
-from agent_harness.graph import Graph
-from agent_harness.storage import GraphStore
+from graph_harness import cli
+from graph_harness.errors import HarnessError
+from graph_harness.graph import Graph
+from graph_harness.storage import FileLock, GraphStore
 
 from tests.helpers import graph, node
 from tests import workspace_root
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 GRAPHCTL = REPOSITORY / "scripts" / "graphctl.py"
+
+
+class FileLockFailureTests(unittest.TestCase):
+    def test_failed_initialization_releases_descriptor_and_lock(self) -> None:
+        for operation in ("fstat", "write"):
+            with (
+                self.subTest(operation=operation),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                lock = FileLock(Path(root) / "lock", timeout=0)
+                with (
+                    mock.patch(
+                        f"graph_harness.storage.os.{operation}",
+                        side_effect=PermissionError("initialization failed"),
+                    ),
+                    mock.patch(
+                        "graph_harness.storage.os.close", wraps=os.close
+                    ) as close,
+                ):
+                    with self.assertRaisesRegex(
+                        PermissionError, "initialization failed"
+                    ):
+                        lock.__enter__()
+                close.assert_called_once()
+                self.assertIsNone(lock._fd)
+                self.assertFalse(lock.path.exists())
+                with FileLock(lock.path, timeout=0):
+                    pass
+
+    def test_cleanup_attempts_unlink_when_close_fails_and_preserves_body_error(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            lock = FileLock(Path(root) / "lock")
+            close = os.close
+
+            def close_then_fail(fd: int) -> None:
+                close(fd)
+                raise OSError("close failed")
+
+            with self.assertRaisesRegex(ValueError, "body failed") as caught:
+                with mock.patch(
+                    "graph_harness.storage.os.close", side_effect=close_then_fail
+                ):
+                    with lock:
+                        raise ValueError("body failed")
+            self.assertFalse(lock.path.exists())
+            self.assertIsInstance(caught.exception.__cause__, OSError)
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot replace an open lock")
+    def test_cleanup_does_not_remove_a_replacement_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            lock = FileLock(Path(root) / "lock")
+            with lock:
+                lock.path.unlink()
+                lock.path.write_text("another owner", encoding="utf-8")
+            self.assertEqual("another owner", lock.path.read_text(encoding="utf-8"))
+
+    def test_short_metadata_write_releases_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            lock = FileLock(Path(root) / "lock")
+            with mock.patch("graph_harness.storage.os.write", return_value=0):
+                with self.assertRaisesRegex(OSError, "incomplete lock metadata"):
+                    lock.__enter__()
+            self.assertFalse(lock.path.exists())
+            self.assertIsNone(lock._fd)
+
+    def test_cleanup_failure_without_body_error_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            lock = FileLock(Path(root) / "lock")
+            lock.__enter__()
+            with mock.patch.object(
+                Path, "unlink", side_effect=PermissionError("unlink failed")
+            ):
+                with self.assertRaisesRegex(PermissionError, "unlink failed"):
+                    lock.__exit__(None, None, None)
+            self.assertIsNone(lock._fd)
 
 
 class GraphStoreTests(unittest.TestCase):
@@ -121,6 +198,37 @@ class GraphCtlAtomicityTests(unittest.TestCase):
     def _write_graph(self, path: Path, payload: dict[str, Any]) -> None:
         path.write_text(json.dumps(payload), encoding="utf-8")
 
+    def test_effectiveness_honors_graph_on_either_side_of_command(self) -> None:
+        for arguments, expected in (
+            (["--graph", "one.json", "effectiveness"], [Path("one.json")]),
+            (["effectiveness", "--graph", "one.json"], [Path("one.json")]),
+            (
+                ["--graph", "one.json", "effectiveness", "--graph", "two.json"],
+                [Path("two.json")],
+            ),
+            (
+                ["--graph", "../outside.json", "effectiveness", "--graph", "two.json"],
+                [Path("two.json")],
+            ),
+            (
+                ["--graph", "task-graph.json", "effectiveness"],
+                [Path("task-graph.json")],
+            ),
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                mock.patch("graph_harness.effectiveness.report") as report,
+            ):
+                cli.run(cli.build_parser().parse_args(arguments))
+                report.assert_called_once_with(expected)
+
+    def test_prune_rejects_nonpositive_retention_without_traceback(self) -> None:
+        for value in ("0", "-1"):
+            result = self._run("conformance", "--prune", "--keep-months", value)
+            self.assertEqual(2, result.returncode)
+            self.assertIn("positive", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_init_creates_ready_graph_and_refuses_to_overwrite_it(self) -> None:
         with tempfile.TemporaryDirectory(dir=workspace_root()) as directory:
             path = Path(directory) / "new-graph.json"
@@ -171,7 +279,7 @@ class GraphCtlAtomicityTests(unittest.TestCase):
                 Path(destination).write_text("competitor data\n", encoding="utf-8")
                 raise FileExistsError(destination)
 
-            with mock.patch("agent_harness.cli.os.link", side_effect=competing_create):
+            with mock.patch("graph_harness.cli.os.link", side_effect=competing_create):
                 with self.assertRaisesRegex(HarnessError, "already exists"):
                     cli.run(arguments)
 

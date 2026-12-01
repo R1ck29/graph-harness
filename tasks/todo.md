@@ -1,3 +1,11 @@
+# Work log
+
+The active executable plan is `task-graph.json`; the current remediation tasks
+are listed at the end of this file. Earlier sections preserve historical
+decisions and measurements from completed graphs. Statements about what was
+then unbuilt or measured on older clients are not the current product status.
+See `docs/conformance.md` and `docs/platform-compatibility.md` for that status.
+
 # Plan: observe conformance from a signal that cannot mistake a pull for work
 
 Objective: judge a session on direct evidence that it changed code, and report
@@ -352,3 +360,44 @@ Recorded because each one changed a decision.
 - The system `python3` here is 3.8.5, below the supported floor, so the
   interpreter behind a hook command is worth reporting.
 
+
+## Repository audit — 2026-09-17
+
+Read-only implementation audit requested by the user; preserve existing graph history.
+
+- [x] Confirm local/remote revision and CI status.
+- [x] Review core, observation layer, installer, packaging, and naming independently.
+- [x] Run tests, static checks, adapter checks, protocol evals, and completion check.
+- [x] Record prioritized findings and naming recommendation in a separate audit report.
+
+Review: completed three independent read-only audits. 431 tests OK (2 Windows-only skips); static, adapter, offline evaluation and existing graph completion checks passed. Findings and verification limits: `docs/reviews/2026-09-17-repository-audit.md`. Highest priority is a stale installed runtime falsely reported in sync; implementation and global configuration were not modified.
+
+## Audit remediation — 2026-09-18
+
+User authorized every audit item. Executable plan: current `task-graph.json`;
+previous completed graph preserved as `task-graph.completed-2026-09-17.json`.
+
+- [x] runtime: detect installed-code drift and deliver canonical skills.
+- [x] safety: failure-safe locks and unambiguous CLI arguments.
+- [x] metrics: graph lineage and review identity with explicit legacy handling.
+- [x] test-isolation: separate concurrent test workspaces.
+- [x] migration: graph_harness naming, compatible old imports and stable data paths.
+- [x] Codex hooks: observe verified direct `apply_patch` file edits on current clients.
+- [x] hardening: remove free-text journal leakage, key path IDs, and confine
+      installed hook executables to the owned venv.
+- [x] integration: reconcile docs, run full checks and independent reviews,
+      reinstall and verify outside the checkout, measure client hook behavior.
+
+Plan checked against the audit; implementation begins only after graph validation.
+
+Review evidence (2026-09-29): the full unittest suite passed 469 tests (2
+platform-specific skips). Black and mypy passed on 52 source files; compileall,
+generated-adapter comparison and five offline protocol evaluations passed.
+The fast mutation audit pinned 44/44 guards. A user-scoped reinstall passed
+`--check`, isolated imports outside the checkout resolved canonical and legacy
+modules to the same implementation, and the installed edit hook recorded one
+hashed Codex `apply_patch` edit without a path or patch body. A real global
+Codex CLI run with explicit hook trust then recorded all four expected events;
+`graphctl doctor` reported Codex edit-hook activity with no warnings. Independent
+reviewers verified every node, including the final integration review;
+`graphctl completion-check` returned `{"complete": true}`.

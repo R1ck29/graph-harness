@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -12,8 +14,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from agent_harness import claude_hook, journal, session_hooks, worktree
-from agent_harness.paths import repository_key, repository_key_fast
+from graph_harness import claude_hook, journal, session_hooks, worktree
+from graph_harness.paths import repository_key, repository_key_fast
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -84,6 +86,16 @@ class SessionHookTests(unittest.TestCase):
         self.assertEqual(repository_key(self.repo), opened["repo"])
         self.assertTrue(opened["snapshot"]["git"])
 
+    def test_untrusted_boundary_text_is_not_persisted(self) -> None:
+        secret = "customer=Acme secret=correct-horse"
+        self.assertEqual(0, self._start(self._payload(source=secret, reason=secret)))
+
+        records = list(journal.read(self.home))
+        self.assertEqual(1, len(records))
+        self.assertNotIn(secret, json.dumps(records))
+        self.assertNotIn("source", records[0])
+        self.assertNotIn("reason", records[0])
+
     def test_the_stop_hook_records_a_turn_and_keeps_its_exit_codes(self) -> None:
         self.assertEqual(0, self._stop())
 
@@ -136,7 +148,7 @@ class SessionHookTests(unittest.TestCase):
 
     def test_a_recording_failure_cannot_change_the_stop_verdict(self) -> None:
         with mock.patch(
-            "agent_harness.journal.append", side_effect=OSError("journal is gone")
+            "graph_harness.journal.append", side_effect=OSError("journal is gone")
         ):
             self.assertEqual(0, self._stop())
 
@@ -695,13 +707,13 @@ class SessionHookTests(unittest.TestCase):
         # A hook that raises is reported by the client as broken, and the
         # record it was going to write is lost either way.
         with mock.patch(
-            "agent_harness.session_hooks.observe", side_effect=OSError("no journal")
+            "graph_harness.session_hooks.observe", side_effect=OSError("no journal")
         ):
             self.assertEqual(0, self._start())
             self.assertEqual(0, self._end())
 
         with mock.patch(
-            "agent_harness.session_hooks.worktree.snapshot",
+            "graph_harness.session_hooks.worktree.snapshot",
             side_effect=RuntimeError("git exploded"),
         ):
             self.assertEqual(0, self._start())
@@ -824,7 +836,7 @@ class SessionHookTests(unittest.TestCase):
                 return False
             return bool(real(entry, home))  # type: ignore[arg-type]
 
-        with mock.patch("agent_harness.journal.append", side_effect=refuse):
+        with mock.patch("graph_harness.journal.append", side_effect=refuse):
             with mock.patch("sys.stderr", io.StringIO()) as reported:
                 outcome = self._start(self._payload(session_id="s2"))
 
@@ -1052,6 +1064,143 @@ class SessionHookTests(unittest.TestCase):
         self.assertNotIn("acme-contract", text)
         self.assertNotIn("clients", text)
 
+    def test_a_successful_codex_patch_records_each_explicit_file_once(self) -> None:
+        command = "\n".join(
+            (
+                "*** Begin Patch",
+                "*** Add File: second.txt",
+                "+OK",
+                "*** Update File: tracked.txt",
+                "@@",
+                "*** End Patch",
+            )
+        )
+        payload = {
+            "session_id": "codex-session",
+            "cwd": str(self.repo),
+            "tool_use_id": "call-123",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": command},
+            "tool_response": (
+                "Exit code: 0\nWall time: 0.2 seconds\nOutput:\n"
+                "Success. Updated the following files:\nA second.txt\nM tracked.txt\n"
+            ),
+        }
+        environment = {
+            "GRAPH_HARNESS_HOME": str(self.home),
+            "CODEX_SESSION_ID": "codex-session",
+        }
+
+        with mock.patch.dict(os.environ, environment, clear=True):
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                self.assertEqual(0, session_hooks.record_edit())
+
+        recorded = self._edits()
+        self.assertEqual(2, len(recorded))
+        self.assertEqual(
+            ["apply_patch", "apply_patch"], [item["tool"] for item in recorded]
+        )
+        self.assertEqual(["codex", "codex"], [item["client"] for item in recorded])
+        self.assertEqual((2, 1), session_hooks.session_size(recorded))
+        self.assertNotIn("second.txt", self._journal_text())
+        self.assertNotIn("tracked.txt", self._journal_text())
+
+    def test_a_codex_patch_counts_inside_and_outside_files_separately(self) -> None:
+        command = "\n".join(
+            (
+                "*** Begin Patch",
+                "*** Update File: tracked.txt",
+                "@@",
+                "*** Add File: ../scratch.txt",
+                "+outside",
+                "*** End Patch",
+            )
+        )
+        payload = {
+            "session_id": "codex-session",
+            "cwd": str(self.repo),
+            "tool_use_id": "call-456",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": command},
+            "tool_response": "Exit code: 0\nSuccess. Updated the following files:\n",
+        }
+        environment = {
+            "GRAPH_HARNESS_HOME": str(self.home),
+            "CODEX_HOME": str(self.home / ".codex"),
+        }
+
+        with mock.patch.dict(os.environ, environment, clear=True):
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                self.assertEqual(0, session_hooks.record_edit())
+
+        recorded = self._edits()
+        self.assertEqual((1, 1), session_hooks.session_size(recorded))
+        self.assertEqual(
+            1, len(session_hooks.edits(recorded, include_outside=True)) - 1
+        )
+        self.assertTrue(recorded[1]["outside"])
+
+    def test_a_codex_patch_records_delete_and_both_move_paths(self) -> None:
+        command = "\n".join(
+            (
+                "*** Begin Patch",
+                "*** Delete File: deleted.txt",
+                "*** Update File: before.txt",
+                "*** Move to: after.txt",
+                "*** Move File: source.txt -> destination.txt",
+                "*** End Patch",
+            )
+        )
+        payload = {
+            "session_id": "codex-session",
+            "cwd": str(self.repo),
+            "tool_use_id": "call-move",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": command},
+            "tool_response": "Exit code: 0\nSuccess. Updated the following files:\n",
+        }
+        environment = {
+            "GRAPH_HARNESS_HOME": str(self.home),
+            "CODEX_HOME": str(self.home / ".codex"),
+        }
+
+        with mock.patch.dict(os.environ, environment, clear=True):
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                self.assertEqual(0, session_hooks.record_edit())
+
+        self.assertEqual((5, 1), session_hooks.session_size(self._edits()))
+
+    def test_failed_or_malformed_codex_patches_record_nothing(self) -> None:
+        payload = {
+            "session_id": "codex-session",
+            "cwd": str(self.repo),
+            "tool_use_id": "call-789",
+            "tool_name": "apply_patch",
+            "tool_input": {
+                "command": "*** Begin Patch\n*** Add File: x.txt\n+nope\n*** End Patch"
+            },
+            "tool_response": "Exit code: 1\nOutput:\nfailed\n",
+        }
+        malformed = dict(payload)
+        malformed["tool_response"] = (
+            "Exit code: 0\nSuccess. Updated the following files:\n"
+        )
+        malformed["tool_input"] = {"command": "echo '*** Add File: x.txt'"}
+        shell = dict(payload)
+        shell["tool_name"] = "exec_command"
+        shell["tool_response"] = "Exit code: 0\nSuccess. Updated the following files:\n"
+        environment = {
+            "GRAPH_HARNESS_HOME": str(self.home),
+            "CODEX_HOME": str(self.home / ".codex"),
+        }
+
+        with mock.patch.dict(os.environ, environment, clear=True):
+            for item in (payload, malformed, shell):
+                with mock.patch("sys.stdin", io.StringIO(json.dumps(item))):
+                    self.assertEqual(0, session_hooks.record_edit())
+
+        self.assertEqual([], self._edits())
+
     def test_the_same_path_hashes_the_same_and_a_different_one_does_not(self) -> None:
         first, first_outside = session_hooks.path_id(self.repo, str(self.repo / "a.py"))
         again, _ = session_hooks.path_id(self.repo, str(self.repo / "a.py"))
@@ -1064,6 +1213,52 @@ class SessionHookTests(unittest.TestCase):
         self.assertFalse(first_outside)
         self.assertTrue(away_outside)
         self.assertRegex(away, r"^[0-9a-f]{12}$")
+
+    def test_path_identifier_cannot_be_guessed_from_a_filename_alone(self) -> None:
+        relative = "clients/acme-contract.md"
+        target = self.repo / relative
+        first, _ = session_hooks.path_id(self.repo, str(target))
+        public_digest = hashlib.sha256(relative.encode()).hexdigest()[:12]
+        key_file = (
+            self.home / ".local/share/graph-engineering-agent-harness/path-id.key"
+        )
+
+        self.assertNotEqual(public_digest, first)
+        self.assertEqual(32, len(key_file.read_bytes()))
+        self.assertEqual(first, session_hooks.path_id(self.repo, str(target))[0])
+        if os.name != "nt":
+            self.assertEqual(0, key_file.stat().st_mode & 0o077)
+        other_home = Path(self._directory.name) / "other-home"
+        other_home.mkdir()
+        with mock.patch.dict(os.environ, {"GRAPH_HARNESS_HOME": str(other_home)}):
+            other, _ = session_hooks.path_id(self.repo, str(target))
+        self.assertNotEqual(first, other)
+
+    @unittest.skipIf(os.name == "nt", "POSIX FIFO behavior")
+    def test_path_identifier_key_fifo_is_refused_without_blocking(self) -> None:
+        key = self.home / ".local/share/graph-engineering-agent-harness/path-id.key"
+        key.parent.mkdir(parents=True)
+        os.mkfifo(key)
+        environment = dict(os.environ)
+        environment["GRAPH_HARNESS_HOME"] = str(self.home)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from graph_harness.session_hooks import path_id; "
+                "path_id('/repo', '/repo/a.py')",
+            ],
+            cwd=REPOSITORY,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("not_a_regular_file", result.stderr)
 
     def test_a_path_outside_the_repository_is_recorded_without_the_path(self) -> None:
         with mock.patch(
@@ -1483,7 +1678,7 @@ class SignalTests(unittest.TestCase):
         )
 
     def _verdict(self, session: str) -> str:
-        from agent_harness import conformance
+        from graph_harness import conformance
 
         found = [
             item
@@ -1877,7 +2072,7 @@ class SignalTests(unittest.TestCase):
         # test_a_shell_only_session_is_unattributed_not_read_only, which a
         # review confirmed catch a tree-driven warning in thirteen places
         # while this test alone does not.
-        from agent_harness import conformance
+        from graph_harness import conformance
 
         self._open("author2")
         self._write(self.clone, "a.py")

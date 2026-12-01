@@ -108,7 +108,7 @@ This prints one line of judgement per session:
 | `unattributed` | Nothing recorded says who changed what. A question, or shell-only work. |
 | `incomplete` | The session was interrupted before it finished. |
 | `unobserved` | No opening record was ever written, so there is no baseline. |
-| `bypass_suspected` | A Codex session, whose hooks do not run on the measured clients. |
+| `bypass_suspected` | A Codex session recovered from local metadata without a complete hook observation. |
 
 Plus a rate: of the sessions that changed something and could be judged, what
 fraction used the process.
@@ -193,7 +193,7 @@ time you open a session. Work is never refused.
 | --- | --- |
 | `task-graph.json` | The current plan and its status. Not shared; not committed. |
 | `core/` | The rules, written down independently of any assistant. |
-| `agent_harness/` | The program that enforces them. |
+| `graph_harness/` | The program that enforces them. |
 | `roles/`, `skills/` | Instructions for each job: planning, doing, reviewing. |
 | `adapters/`, `.claude/`, `.codex/` | The same behaviour translated for each assistant. |
 | `docs/` | This and the other explanations. |
@@ -206,16 +206,12 @@ into both — one at session start, one at the end of each turn, one at session
 end, and one after an editing tool call — because both document the same way of
 accepting them.
 
-On the machines this was tested on, **Codex accepts the configuration and then
-never runs it.** Four separate attempts across two versions confirmed it. So
-Codex sessions cannot be observed the way Claude Code sessions can. Rather than
-guessing, the harness reads Codex's own record of which sessions ran and where,
-and reports those as *suspected* — a session that happened, whose work could
-not be seen.
-
-`graphctl doctor` will keep saying that Codex has never been observed until
-that changes. That is the honest answer, and it was worth building the machine
-to be able to give it.
+In an isolated trusted test on 2026-09-20, the current command-line and desktop
+Codex binaries ran the session-start, turn-end and session-end hooks. A desktop
+Codex edit also produced a `PostToolUse` event named `apply_patch`. A client
+that has not run its hooks is still reported from Codex's local session
+metadata as *suspected*. `graphctl doctor` shows whether this installation has
+actually seen a Codex hook, rather than assuming every client runs it.
 
 ## If you are setting this up
 

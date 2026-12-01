@@ -1,5 +1,8 @@
-"""Harness-specific exceptions."""
+"""Compatibility alias for graph_harness.errors."""
 
+import importlib
+import sys
 
-class HarnessError(ValueError):
-    """Raised when graph data or a requested transition is invalid."""
+_module = importlib.import_module("graph_harness.errors")
+
+sys.modules[__name__] = _module

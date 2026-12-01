@@ -27,8 +27,8 @@ workflow.
 
 ## Codex
 
-Local versions: login-shell `codex-cli 0.146.1`; desktop-bundled
-`codex-cli 0.150.0-alpha.8`.
+Local versions at the latest measurement: login-shell `codex-cli 0.146.1`;
+desktop-bundled `codex-cli 0.155.0-alpha.9`.
 
 - Codex loads root-to-current `AGENTS.md` instructions and gives
   `AGENTS.override.md` precedence within each directory.
@@ -58,10 +58,10 @@ Local versions: login-shell `codex-cli 0.146.1`; desktop-bundled
   confirmed the desktop-bundled 0.150 build can also delegate to the regular
   global reviewer profile.
 
-- Hooks are documented for Codex with the same event set and the same standard
-  input payload as Claude Code, and `~/.codex/hooks.json` is parsed: an entry
-  with an out-of-range timeout draws a clamping warning. **They did not
-  execute.** Four probes on 2026-08-30 and 2026-08-31, against login-shell
+- Hooks are documented for Codex with the same event set and standard input
+  payload as Claude Code. The following is a historical result from August,
+  superseded by the September probe below. **They did not
+  execute in those four probes.** Four probes on 2026-08-30 and 2026-08-31, against login-shell
   `codex-cli` 0.146.1 and the desktop-bundled 0.151.0-alpha.7.1, defined a hook
   on every documented event whose command appended a line to a file, and no
   command ever ran, under both `read-only` and writable sandboxes.
@@ -72,12 +72,26 @@ Local versions: login-shell `codex-cli 0.146.1`; desktop-bundled
   and read the file. The configuration is parsed and the run completes; the
   file stays empty.
 
-  The harness installs the entries regardless, since they cost nothing while
-  this holds and become live if it changes. Because a Codex session's working
-  tree is therefore never observed, `graphctl conformance` recovers Codex
-  sessions from `~/.codex/state_*.sqlite` — metadata only, no message content —
-  and reports them as `bypass_suspected`. `graphctl doctor` reports Codex as
-  never observed until a client actually runs the hooks.
+  On 2026-09-20, an isolated `CODEX_HOME` with explicit hook trust ran the
+  corrected command entries on both `codex-cli 0.146.1` and desktop-bundled
+  `0.155.0-alpha.9`: SessionStart, Stop, and SessionEnd fired. One September probe
+  passed separate `args` to a command entry; the measured working form
+  puts the command and its arguments in the `command` field. A trusted desktop
+  edit emitted `PostToolUse` with `tool_name: apply_patch`, a `command` field
+  containing the patch, and a success result. The observation script retained
+  only the event name and field names; the one-file test used disposable text.
+  The harness never writes the patch body to its journal. Hook trust and actual
+  event delivery remain client configuration decisions. When a Codex session
+  lacks complete hook observations, `graphctl conformance` falls back to
+  `~/.codex/state_*.sqlite` metadata and marks it `bypass_suspected`.
+
+  On 2026-09-29, after the user-scoped reinstall, login-shell `codex-cli`
+  0.146.1 ran with explicit hook trust in a disposable Git repository. It
+  changed one benign file through `apply_patch`; the global harness journal
+  recorded `session_open`, `edit`, `turn_end`, and `session_close`, and
+  `graphctl doctor` reported a Codex edit-hook observation with no warnings.
+  This confirms delivery in that trusted CLI invocation, not every Codex
+  client or trust setting.
 
 Sources: [AGENTS.md](https://developers.openai.com/codex/guides/agents-md),
 [skills](https://developers.openai.com/codex/skills),
@@ -128,7 +142,7 @@ The edit signal rests on this hook, so it was measured rather than assumed.
 | Fact | How it was established |
 | --- | --- |
 | `PostToolUse` with a `matcher` runs in practice on this machine | `~/.claude/settings.json` already carried a working third-party entry on matcher `Edit\|Write` before this harness wrote one |
-| A hook process costs 23.6 ms bare and 40.4 ms importing `agent_harness.journal` | Ten runs of each, timed with `time` |
+| A hook process costs 23.6 ms bare and 40.4 ms importing `graph_harness.journal` | Ten runs of each, timed with `time` |
 | The edit hook costs 33-36 ms per invocation and spawns no process | Ten end-to-end runs of `graphctl-edit`; an independent reviewer counted spawns at the OS layer by wrapping `os.posix_spawn`, `os.fork` and `subprocess.Popen` and observed zero |
 | Deriving the repository key with `git rev-parse` cost 18.7 ms per edit | Measured before and after the change to a `.git` walk-up; the recorded `path_id` is identical either way on a real tree |
 

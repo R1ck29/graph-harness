@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent_harness.evals import run_suite  # noqa: E402
-from agent_harness.errors import HarnessError  # noqa: E402
-from agent_harness.paths import atomic_write_text, workspace_path  # noqa: E402
+from graph_harness.evals import run_suite  # noqa: E402
+from graph_harness.errors import HarnessError  # noqa: E402
+from graph_harness.paths import atomic_write_text, workspace_path  # noqa: E402
 
 MAX_RESULT_BYTES = 4 * 1024 * 1024
 

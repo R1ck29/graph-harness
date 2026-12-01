@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent_harness.paths import is_link_like  # noqa: E402
+from graph_harness.paths import is_link_like  # noqa: E402
 
 TARGETS = (
     Path(".agents/skills"),

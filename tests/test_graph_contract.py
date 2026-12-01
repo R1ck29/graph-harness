@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import unittest
+import uuid
 from typing import Any
 
-from agent_harness.errors import HarnessError
-from agent_harness.graph import (
+from graph_harness.errors import HarnessError
+from graph_harness.graph import (
     MAX_ATTEMPTS,
     MAX_EVIDENCE,
     MAX_REVIEW_HISTORY_BYTES,
@@ -21,6 +22,57 @@ class GraphSchemaAndSchedulingTests(unittest.TestCase):
         task_graph = Graph.from_dict(graph(node("plan")))
 
         task_graph.validate()
+
+    def test_graph_id_is_optional_for_existing_files_and_validated_when_present(
+        self,
+    ) -> None:
+        legacy = graph(node("plan"))
+        self.assertNotIn("graph_id", Graph.from_dict(legacy).to_dict())
+
+        identified = graph(node("plan"))
+        identified["graph_id"] = str(uuid.uuid4())
+        self.assertEqual(
+            identified["graph_id"], Graph.from_dict(identified).to_dict()["graph_id"]
+        )
+
+        identified["graph_id"] = "same objective is not a lineage ID"
+        with self.assertRaisesRegex(HarnessError, "graph_id"):
+            Graph.from_dict(identified)
+
+    def test_verify_mints_stable_review_id_and_old_reviews_remain_valid(self) -> None:
+        task_graph = Graph.from_dict(graph(node("plan")))
+        task_graph.start("plan", executor_id="executor")
+        task_graph.submit(
+            "plan", [{"kind": "test", "summary": "green"}], actor_id="executor"
+        )
+        task_graph.verify(
+            "plan",
+            "pass",
+            reviewer_id="reviewer",
+            checked_criteria=["relevant tests pass"],
+            review_evidence=[
+                {
+                    "criterion": "relevant tests pass",
+                    "kind": "test",
+                    "summary": "reviewer confirmed green",
+                }
+            ],
+        )
+
+        review_id = task_graph.node("plan")["verification"]["review_id"]
+        self.assertEqual(str(uuid.UUID(review_id)), review_id)
+        self.assertEqual(
+            review_id,
+            Graph.from_dict(task_graph.to_dict()).node("plan")["verification"][
+                "review_id"
+            ],
+        )
+        legacy = task_graph.to_dict()
+        del legacy["nodes"][0]["verification"]["review_id"]
+        Graph.from_dict(legacy)
+        legacy["nodes"][0]["verification"]["review_id"] = "invalid"
+        with self.assertRaisesRegex(HarnessError, "review_id"):
+            Graph.from_dict(legacy)
 
     def test_validate_rejects_legacy_schema_version_without_canonical_version(
         self,

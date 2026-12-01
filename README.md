@@ -19,9 +19,12 @@ Objective -> Planner -> Task Graph -> Executor/Specialist -> Reviewer
                                       FAIL -> faulty node + descendant invalidation -> retry
 ```
 
-`agent_harness/` enforces state and evidence. `core/` defines the portable
+`graph_harness/` enforces state and evidence. `core/` defines the portable
 contract. `roles/` and `skills/` hold on-demand procedures. `.codex/`,
 `.claude/`, and `adapters/` map equivalent behavior to each client.
+The Python import was previously `agent_harness`; that name remains available
+as a compatibility package. The CLI remains `graphctl`, and existing graph and
+journal paths do not change.
 
 New to this? [docs/how-it-works.md](docs/how-it-works.md) explains the whole
 repository in plain language, with no programming knowledge assumed.
@@ -77,13 +80,15 @@ The installer keeps one canonical skill payload under
 Claude Code skill directories link to that payload, so the procedure text is
 not duplicated. Reviewer definitions remain small regular files because the
 desktop-bundled Codex on this host failed to apply a linked user-agent profile.
-One marker-delimited instruction block is
-upserted in each global instruction file, and one Claude Stop hook is merged
-without replacing other hooks, permissions, plugins, or MCP configuration.
+One marker-delimited instruction block is upserted in each global instruction
+file. The installer manages SessionStart, Stop, SessionEnd, and PostToolUse
+hooks for each client without replacing unrelated hooks, permissions, plugins,
+or MCP configuration.
 
 Re-run the install command after updating this checkout. `--check` is read-only
-and reports drift. `--uninstall` removes only managed links, reviewer files,
-instruction blocks, and the hook; it retains the isolated runtime and
+and checks installed Python code and executables as well as managed assets and
+configuration. `--uninstall` removes only managed links, reviewer files,
+instruction blocks, and hooks; it retains the isolated runtime and
 timestamped configuration backups for rollback. An unmanaged same-name skill
 or agent is a hard conflict and causes the installer to stop before changing
 client config.
