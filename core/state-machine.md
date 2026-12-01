@@ -17,9 +17,10 @@ affected descendant -> invalidated -> ready or blocked (retry)
 - `verify` is the only transition to `verified` or `failed`.
 - `withdraw` returns only an UNCERTAIN submission to its original executor for
   stronger evidence; it keeps the current attempt count.
-- FAIL レビューで verified な祖先を原因に指定すると、その祖先は `failed` に
-  戻る。子孫のうち `failed` / `superseded` 以外を `invalidated` にする。
-  廃止済みノードの記録は保持し、その先の子孫への無効化は継続する。
+- A FAIL review may reopen one verified ancestor as `failed` when that ancestor
+  is reported as the cause. Descendants in `failed` or `superseded` keep their
+  records. All other descendants become `invalidated`, including those beyond a
+  superseded node.
 - `retry` refuses a node whose `attempts` reached `max_attempts`.
 - `grant-attempt` raises one node's `max_attempts` by one and never touches
   `attempts`, so the failures that spent the budget stay counted. It records
@@ -33,5 +34,4 @@ affected descendant -> invalidated -> ready or blocked (retry)
   unblock itself; each requires an explicit human instruction, and
   `grant-attempt` names the grantor because the grantor is the point.
 - Arbitrary transitions are rejected.
-- A failed node invalidates its transitive descendants, never ancestors or
-  unrelated branches.
+- Invalidation is limited to transitive descendants of the faulty node.

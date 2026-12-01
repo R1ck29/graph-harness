@@ -5,7 +5,7 @@
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) を参考に
 [本プロジェクトの互換性方針](docs/RELEASING.md) で決定します。
 
-## [0.1.1]
+## [0.1.1] - 2026-12-01
 
 ### 修正
 
@@ -15,6 +15,8 @@
 - インラインと `@file` の証拠 JSON で元の値の型を保持します。必須文字列の
   `null`、真偽値、数値、配列、オブジェクトを文字列化して受理する不具合を
   修正しました。追加のメタデータも元の JSON 型で保存します。
+- インラインと `@file` の証拠 JSON で `NaN`、`Infinity`、`-Infinity` を
+  拒否し、グラフの保存時にも非有限の浮動小数点値を拒否します。
 - 上流ノードの失敗時に `superseded` ノードが `invalidated` に戻る不具合を
   修正しました。廃止理由・履歴・試行回数を維持し、その先の子孫には通常の
   無効化を適用します。
@@ -36,3 +38,18 @@
 以前の CLI が保存した文字列 `"None"` から元の `null` は復元できません。
 既存証拠は自動変更せず、新規入力で不正型を拒否します。証拠を再確認し、
 修正が必要な場合は通常のレビュー・再提出手順で記録してください。
+
+`graphctl failures --type upstream_invalidation` で、`previous_status` が
+`superseded` の記録を確認してください。現在も誤って無効化されている場合は、
+担当者の判断で `graphctl supersede <node> --reason "<理由>"` を再実行できます。
+再実行すると `superseded_reason` と `superseded_at` が上書きされます。
+
+## [0.1.0]
+
+### 追加
+
+- タスクグラフ CLI と、Codex / Claude Code の連携を含む初期版。
+  タグのない 0.1.0 の最終 `main` スナップショットを比較の基準とします。
+
+[0.1.1]: https://github.com/R1ck29/graph-harness/compare/cdad8350b63a8bf73c4d30da80ba70eb4f880106...v0.1.1
+[0.1.0]: https://github.com/R1ck29/graph-harness/tree/cdad8350b63a8bf73c4d30da80ba70eb4f880106

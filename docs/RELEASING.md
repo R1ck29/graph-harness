@@ -34,9 +34,9 @@
    バージョンの分類を確認します。
 2. 不具合を失敗するテストで再現してから修正し、既存テストも維持します。
 3. バージョン 2 か所と日本語の `CHANGELOG.md` を更新します。
-   自動公開が参照する見出しは必ず `## [X.Y.Z]` の形にします
-   （今回なら `## [0.1.1]`）。修正・追加などの区分と
-   「アップグレード方法」を記載します。
+   見出しにバージョンと公開予定日を `## [X.Y.Z] - YYYY-MM-DD` の形で記載し、
+   日程が変わった場合はマージ前に日付を更新します。修正・追加などの区分と
+   「アップグレード方法」も記載します。
 4. skill を変更した場合は正本の `skills/` を編集し、
    `python scripts/sync_adapters.py` を実行して生成物を同じコミットに含めます。
    `.agents/`、`.claude/`、`adapters/` のコピーを直接編集しません。
@@ -61,11 +61,30 @@ python -m mypy agent_harness scripts adapters evals tests
 6. PR に概要、変更点、互換性・アップグレード方法、実行コマンドと結果、
    調査した資料を記載し、CI の全 OS / Python 行列とレビューを確認します。
    ローカル Linux の成功だけで Windows / macOS の成功を断定しません。
-7. 承認された PR のマージ後、バージョンと CHANGELOG の節を使う自動公開に
-   任せます。作業者はタグ・リリースを手動作成しません。自動公開が止まった
-   場合はログを調査し、既存版の成果物を上書きせず、管理者に対応を依頼します。
-8. 公開された成果物の版と CHANGELOG の対応を確認し、別の仮想環境で
-   インストールとサンプルの `validate` を確認します。
+
+## GitHub Release の公開
+
+PR #2 のマージ後、`main` に入ったコミットの CI 成功を確認し、公開権限を持つ
+メンテナーが `v0.1.1` のタグと GitHub Release を手動で作成します。
+メンテナーのクローンで `origin` が `R1ck29/graph-harness` を指すことを確認し、
+マージ済みの `CHANGELOG.md` の 0.1.1 節を `release-notes.md` に保存します。
+GitHub CLI には公開権限を持つアカウントでログインしておきます。
+
+```bash
+git fetch origin &&
+release_commit=$(gh pr view 2 --repo R1ck29/graph-harness --json mergeCommit --jq '.mergeCommit.oid') &&
+git merge-base --is-ancestor "$release_commit" origin/main &&
+git tag -a v0.1.1 "$release_commit" -m "Release v0.1.1" &&
+git push origin refs/tags/v0.1.1 &&
+gh release create v0.1.1 --repo R1ck29/graph-harness --verify-tag \
+  --title v0.1.1 --notes-file release-notes.md
+```
+
+タグの push 後に Release の作成で失敗した場合は、公開済みタグの指す
+コミットを確認し、`gh release create` から再開します。公開後は
+`gh release view v0.1.1 --repo R1ck29/graph-harness` でタグとリリースノートを
+確認します。Release のソースアーカイブを別の仮想環境にインストールし、
+パッケージの版とサンプルの `validate` を確認します。
 
 ## 既存環境のアップグレード
 
@@ -143,11 +162,18 @@ hook・指示ブロックを更新します。設定が変わる場合のバッ�
 `summary` を省略した場合の文字列 `value` と、単一 criterion の自動補完は
 引き続き使えます。必須値として送っていた `null` 等は送信元で正しい文字列に
 修正してください。追加メタデータの JSON 型は保持されます。
+`NaN`、`Infinity`、`-Infinity` はインラインと `@file` のどちらでも拒否されます。
 
 すでに旧版が保存した `"None"` は通常の文字列と区別できないため自動修復
 しません。`status` の不正型や失敗履歴中の非オブジェクトが見つかった場合は、
 エラーのノード・フィールドとバックアップを確認し、正しい記録を復元します。
 履歴を消したりグラフを再作成して試行回数をリセットしたりしないでください。
+
+0.1.0 で廃止済みノードが誤って無効化されたかどうかは、
+`graphctl failures --type upstream_invalidation` で確認できます。
+`previous_status` が `superseded` で、現在も誤って無効化されている場合は、
+担当者の判断で `graphctl supersede <node> --reason "<理由>"` を再実行できます。
+再実行すると `superseded_reason` と `superseded_at` が上書きされます。
 
 ## ロールバック
 
@@ -174,5 +200,6 @@ hook・指示ブロックを更新します。設定が変わる場合のバッ�
 - [Semantic Versioning 日本語版](https://semver.org/lang/ja/)
 - [Keep a Changelog 日本語版](https://keepachangelog.com/ja/1.1.0/)
 - [CI の検証定義](../.github/workflows/ci.yml)
+- [GitHub CLI のリリース作成手順](https://cli.github.com/manual/gh_release_create)
 - [インストーラー実装](../scripts/install_pc.py)
 - [グラフの検証手順](../core/protocol.md)

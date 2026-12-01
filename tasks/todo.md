@@ -21,7 +21,24 @@
 最終検証: 438件成功（4 skips）、Black・mypy・同期・オフライン評価成功。
 更新・ロールバックの実行確認と自己レビューは
 `tasks/artifacts/gh-1-validation.md` に記録。独立レビューは未実施。
-この環境では `python` コマンドがないため、実行には `python3` を使用する。
+
+## PR #2 review fixes
+
+- [x] Reproduce non-finite evidence acceptance through submit and verify for
+      inline and `@file` JSON. Check that rejected input leaves graph bytes intact.
+- [x] Reject non-finite constants while parsing evidence and guard graph writes
+      against non-finite floats.
+- [x] Document the maintainer's manual release procedure, add upgrade recovery
+      notes, and address the changelog, language, and session-note findings.
+- [x] Run the full suite and static checks before independent review and local
+      commits.
+
+### Review fix validation
+
+The new tests reproduced 13 acceptance failures on `7ba0e43`. The full suite
+passed with 440 tests and 4 skips after the fixes. Black, mypy, adapter sync,
+offline evals, and `git diff --check` passed. The documented release commands
+were exercised against a disposable Git remote with a stubbed GitHub CLI.
 
 ---
 

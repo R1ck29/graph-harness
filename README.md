@@ -1,8 +1,5 @@
 # Graph Engineering Agent Harness
 
-更新・リリース・ロールバックの手順は [リリース手順](docs/RELEASING.md)、
-バージョンごとの変更点は [変更履歴](CHANGELOG.md) を参照してください。
-
 A small, vendor-neutral task-state harness for coding and other structured work.
 It records an objective as a DAG, code-gates state transitions, requires explicit
 executor and reviewer evidence, and retries only affected descendants. The
@@ -13,6 +10,9 @@ The CLI is a ledger and verification gate. It does not generate a plan from an
 objective, execute task commands, start an AI client, or prove that two IDs are
 different people. Codex, Claude Code, another client, or a human performs the
 work. Use a separate read-only reviewer session when independence matters.
+
+For release, upgrade, and rollback instructions, see the [release guide](docs/RELEASING.md).
+For changes by version, see the [changelog](CHANGELOG.md). Both are in Japanese.
 
 ## Architecture
 
