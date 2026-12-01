@@ -132,10 +132,13 @@ class GraphStore:
         return Graph(document)
 
     def save(self, graph: Graph) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        rendered = json.dumps(graph.to_dict(), indent=2, sort_keys=False) + "\n"
+        try:
+            rendered = json.dumps(graph.to_dict(), indent=2, allow_nan=False) + "\n"
+        except ValueError as exc:
+            raise HarnessError(f"graph cannot be serialized as JSON: {exc}") from exc
         if len(rendered.encode("utf-8")) > MAX_GRAPH_BYTES:
             raise HarnessError(f"graph file exceeds {MAX_GRAPH_BYTES} bytes")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temp_name = tempfile.mkstemp(
             prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent
         )

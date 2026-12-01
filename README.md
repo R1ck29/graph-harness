@@ -11,6 +11,9 @@ objective, execute task commands, start an AI client, or prove that two IDs are
 different people. Codex, Claude Code, another client, or a human performs the
 work. Use a separate read-only reviewer session when independence matters.
 
+For release, upgrade, and rollback instructions, see the [release guide](docs/RELEASING.md).
+For changes by version, see the [changelog](CHANGELOG.md). Both are in Japanese.
+
 ## Architecture
 
 ```text
