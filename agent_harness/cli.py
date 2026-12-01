@@ -9,7 +9,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NoReturn, Sequence
 
 from . import journal, paths
 
@@ -94,15 +94,22 @@ def _read_evidence_file(path: Path) -> str:
         raise HarnessError("evidence file must be UTF-8 JSON") from exc
 
 
+def _reject_non_finite_evidence(_token: str) -> NoReturn:
+    raise HarnessError("evidence JSON must not contain NaN or Infinity")
+
+
 def _evidence(value: str, criterion: str | None = None) -> dict[str, Any]:
     if value.startswith("@"):
         evidence_path = _workspace_path(value[1:])
-        payload = json.loads(_read_evidence_file(evidence_path))
+        payload = json.loads(
+            _read_evidence_file(evidence_path),
+            parse_constant=_reject_non_finite_evidence,
+        )
         if not isinstance(payload, dict):
             raise HarnessError("evidence file must contain one JSON object")
         return payload
     if value.startswith("{"):
-        payload = json.loads(value)
+        payload = json.loads(value, parse_constant=_reject_non_finite_evidence)
         if not isinstance(payload, dict):
             raise HarnessError("evidence JSON must be an object")
         return payload

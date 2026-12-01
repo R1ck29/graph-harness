@@ -177,6 +177,80 @@ class EvidenceInputTests(unittest.TestCase):
                                     original, path.read_text(encoding="utf-8")
                                 )
 
+    def test_submit_and_verify_reject_non_finite_json_constants_atomically(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(dir=workspace_root()) as directory:
+            root = Path(directory)
+            path = root / "task-graph.json"
+            evidence_path = root / "evidence.json"
+            task_graph = Graph.from_dict(graph(node("work")))
+            task_graph.start("work", "executor")
+            running = task_graph.to_dict()
+            task_graph.submit(
+                "work", [{"kind": "test", "summary": "pass"}], actor_id="executor"
+            )
+            criterion = "relevant tests pass"
+            for command, document, arguments in (
+                ("submit", running, ("--actor-id", "executor")),
+                (
+                    "verify",
+                    task_graph.to_dict(),
+                    ("--pass", "--reviewer-id", "reviewer", "--criterion", criterion),
+                ),
+            ):
+                original = json.dumps(document).encode("utf-8")
+                for token in ("NaN", "Infinity", "-Infinity"):
+                    payload = (
+                        '{"kind":"test","summary":"pass","metrics":{"score":'
+                        + token
+                        + "}}"
+                    )
+                    evidence_path.write_text(payload, encoding="utf-8")
+                    for evidence in (payload, "@evidence.json"):
+                        with self.subTest(
+                            command=command, token=token, evidence=evidence
+                        ):
+                            path.write_bytes(original)
+                            result = self._run(
+                                root,
+                                command,
+                                "work",
+                                *arguments,
+                                "--evidence",
+                                evidence,
+                            )
+                            self.assertEqual(2, result.returncode, result.stderr)
+                            self.assertEqual(
+                                "graphctl: evidence JSON must not contain NaN or Infinity",
+                                result.stderr.strip(),
+                            )
+                            self.assertEqual(original, path.read_bytes())
+
+    def test_submit_rejects_overflowing_json_number_atomically(self) -> None:
+        with tempfile.TemporaryDirectory(dir=workspace_root()) as directory:
+            root = Path(directory)
+            path = root / "task-graph.json"
+            task_graph = Graph.from_dict(graph(node("work")))
+            task_graph.start("work", "executor")
+            GraphStore(path).save(task_graph)
+            original = path.read_bytes()
+
+            result = self._run(
+                root,
+                "submit",
+                "work",
+                "--actor-id",
+                "executor",
+                "--evidence",
+                '{"kind":"test","summary":"pass","score":1e400}',
+            )
+
+            self.assertEqual(2, result.returncode, result.stderr)
+            self.assertIn("graph cannot be serialized as JSON", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(original, path.read_bytes())
+
     def test_json_metadata_and_legacy_string_value_are_preserved(self) -> None:
         with tempfile.TemporaryDirectory(dir=workspace_root()) as directory:
             root = Path(directory)
@@ -214,6 +288,7 @@ class SupersededInvalidationTests(unittest.TestCase):
                 node("up", status="verified"),
                 node("retired", depends_on=["up"]),
                 node("child", depends_on=["retired"]),
+                node("reviewed-child", depends_on=["retired"]),
                 node("probe", depends_on=["up"]),
                 node("unrelated", status="verified"),
             )
@@ -235,6 +310,21 @@ class SupersededInvalidationTests(unittest.TestCase):
         unrelated = task_graph.to_dict()["nodes"][-1]
         task_graph.retry("child")
         task_graph.start("child", "child-executor")
+        task_graph.retry("reviewed-child")
+        task_graph.start("reviewed-child", "child-executor")
+        task_graph.submit(
+            "reviewed-child",
+            [{"kind": "test", "summary": "pass"}],
+            actor_id="child-executor",
+        )
+        task_graph.verify(
+            "reviewed-child",
+            "pass",
+            "child-reviewer",
+            checked_criteria=["relevant tests pass"],
+            review_evidence=[{"kind": "test", "summary": "confirmed"}],
+        )
+        self.assertEqual(1, task_graph.node("reviewed-child")["attempts"])
         task_graph.start("probe", "probe-executor")
         task_graph.submit(
             "probe",
@@ -252,11 +342,13 @@ class SupersededInvalidationTests(unittest.TestCase):
             review_evidence=[{"kind": "test", "summary": "traced upstream"}],
         )
 
-        self.assertEqual(["probe", "child"], invalidated)
+        self.assertEqual(["probe", "child", "reviewed-child"], invalidated)
         self.assertEqual(retired, task_graph.node("retired"))
         self.assertEqual(unrelated, task_graph.node("unrelated"))
         self.assertEqual("invalidated", task_graph.node("child")["status"])
         self.assertEqual(0, task_graph.node("child")["attempts"])
+        self.assertEqual("invalidated", task_graph.node("reviewed-child")["status"])
+        self.assertEqual(0, task_graph.node("reviewed-child")["attempts"])
         self.assertEqual(
             invalidated,
             task_graph.node("up")["failure_history"][-1]["affected_downstream_nodes"],
