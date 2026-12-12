@@ -5,10 +5,11 @@ import unittest
 from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-STEP = re.compile(r"^(\s*)-\s")
+STEPS = re.compile(r"^(\s*)steps:\s*(?:#.*)?$")
+ITEM = re.compile(r"^(\s*)-\s")
 CHECKOUT = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?actions/checkout@", re.IGNORECASE)
-WITH = re.compile(r"^(\s*)(?:-\s+)?with:\s*(?:#.*)?$")
-PERSIST_OFF = re.compile(r"^\s*persist-credentials:\s*[\"']?false[\"']?\s*(?:#.*)?$")
+WITH = re.compile(r"^\s*(?:-\s+)?with:\s*(?:#.*)?$")
+PERSIST_OFF = re.compile(r"^\s*persist-credentials:\s*[\"']?false[\"']?(?:\s+#.*)?\s*$")
 
 
 def _indent(line: str) -> int:
@@ -16,25 +17,35 @@ def _indent(line: str) -> int:
 
 
 def _steps(lines: list[str]) -> list[tuple[int, list[str]]]:
-    """Each workflow step as (first line number, its lines)."""
-    steps: list[tuple[int, list[str]]] = []
-    start = -1
-    for number, line in enumerate(lines):
-        match = STEP.match(line)
-        if match and (start < 0 or len(match.group(1)) <= _indent(lines[start])):
-            if start >= 0:
-                steps.append((start + 1, lines[start:number]))
-            start = number
-    if start >= 0:
-        steps.append((start + 1, lines[start:]))
-    return steps
+    """Each step of every `steps:` list as (first line number, its lines)."""
+    found: list[tuple[int, list[str]]] = []
+    number = 0
+    while number < len(lines):
+        header = STEPS.match(lines[number])
+        number += 1
+        if not header:
+            continue
+        key_indent = len(header.group(1))
+        first = number
+        while number < len(lines) and (
+            not lines[number].strip() or _indent(lines[number]) > key_indent
+        ):
+            number += 1
+        block = lines[first:number]
+        items = [i for i, line in enumerate(block) if ITEM.match(line)]
+        if not items:
+            continue
+        item_indent = min(_indent(block[i]) for i in items)
+        starts = [i for i in items if _indent(block[i]) == item_indent]
+        for begin, end in zip(starts, [*starts[1:], len(block)]):
+            found.append((first + begin + 1, block[begin:end]))
+    return found
 
 
 def _persist_credentials_off(step: list[str]) -> bool:
     """True when `persist-credentials: false` sits under the step's `with:`."""
     for number, line in enumerate(step):
-        match = WITH.match(line)
-        if not match:
+        if not WITH.match(line):
             continue
         key_indent = _indent(line) + (2 if line.lstrip().startswith("- ") else 0)
         for child in step[number + 1 :]:
@@ -45,24 +56,30 @@ def _persist_credentials_off(step: list[str]) -> bool:
     return False
 
 
-def unpersisted_checkouts(text: str) -> list[int]:
-    """Line numbers of checkout steps that do not set persist-credentials: false."""
+def checkout_steps(text: str) -> list[tuple[int, bool]]:
+    """Line number of each checkout step and whether it drops the token."""
     return [
-        number
+        (number, _persist_credentials_off(step))
         for number, step in _steps(text.splitlines())
         if any(CHECKOUT.match(line) for line in step)
-        and not _persist_credentials_off(step)
     ]
+
+
+def unpersisted_checkouts(text: str) -> list[int]:
+    return [number for number, dropped in checkout_steps(text) if not dropped]
 
 
 class WorkflowContractTests(unittest.TestCase):
     """CI jobs only read the repository, so no step needs its token on disk."""
 
-    def test_workflows_are_found(self) -> None:
-        self.assertTrue(list(WORKFLOWS.glob("*.y*ml")))
+    def test_the_detector_sees_every_checkout_in_ci(self) -> None:
+        text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(len(checkout_steps(text)), text.count("actions/checkout@"))
 
     def test_every_checkout_drops_the_token(self) -> None:
-        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        paths = sorted(WORKFLOWS.glob("*.y*ml"))
+        self.assertTrue(paths)
+        for path in paths:
             with self.subTest(workflow=path.name):
                 text = path.read_text(encoding="utf-8")
                 self.assertEqual(unpersisted_checkouts(text), [])
@@ -75,9 +92,22 @@ class WorkflowContractTests(unittest.TestCase):
             "steps:\n  - uses: actions/checkout@abc\n    env:\n"
             "      persist-credentials: false\n"
         )
-        for workflow in (steps, named, quoted, in_env):
+        glued = (
+            "steps:\n  - uses: actions/checkout@abc\n    with:\n"
+            "      persist-credentials: false#oops\n"
+        )
+        for workflow in (steps, named, quoted, in_env, glued):
             with self.subTest(workflow=workflow):
                 self.assertEqual(len(unpersisted_checkouts(workflow)), 1)
+
+    def test_one_safe_checkout_does_not_hide_an_unsafe_one(self) -> None:
+        two_jobs = (
+            "on:\n  push:\n    branches:\n      - main\n"
+            "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@abc\n"
+            "        with:\n          persist-credentials: false\n"
+            "  b:\n    steps:\n      - uses: actions/checkout@abc\n"
+        )
+        self.assertEqual(unpersisted_checkouts(two_jobs), [13])
 
     def test_the_detector_accepts_a_checkout_that_drops_the_token(self) -> None:
         first = (
