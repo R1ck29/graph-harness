@@ -28,7 +28,6 @@ from pathlib import Path
 from tests import (
     REPOSITORY,
     WORKSPACE_ROOT,
-    _clear_workspace_root,
     copy_repository,
     workspace_root,
 )
