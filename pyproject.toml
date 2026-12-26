@@ -16,7 +16,7 @@ graphctl-edit = "agent_harness.session_hooks:edit_entrypoint"
 # Static checks only; the harness itself runs on the standard library. Pinned
 # exactly so a new Black or mypy release cannot fail CI on an unrelated change.
 # Bump deliberately, in its own commit.
-dev = ["black==26.5.1", "mypy==2.3.1"]
+dev = ["black==26.5.1", "mypy==2.3.1", "ruff==0.17.7"]
 
 [build-system]
 requires = ["setuptools>=61"]
@@ -33,3 +33,12 @@ target-version = ["py310"]
 [tool.mypy]
 python_version = "3.10"
 strict = true
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# F: unused imports and names. E402 and BLE: the code carries `noqa` for both,
+# so they must be enforced for those comments to mean anything. RUF100: a
+# `noqa` that suppresses nothing is an error.
+select = ["F", "E402", "BLE", "RUF100"]

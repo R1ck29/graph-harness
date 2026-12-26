@@ -51,6 +51,7 @@ python -m unittest discover -v
 python scripts/sync_adapters.py --check
 python evals/runner/run.py
 python -m black --check agent_harness scripts tests adapters evals
+python -m ruff check .
 python -m mypy agent_harness scripts adapters evals tests
 ```
 
